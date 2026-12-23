@@ -51,11 +51,18 @@ export interface EditorialArticle {
 export interface RelatedArticle {
   id: string
   title: string
-  sourceURL: string
-  imageURL: string
-  sourceDomain: string
-  publishedAt: string
-  relatedTo: string
+  url: string
+  publishedAt: string | null
+  summary: string
+  imageUrl: string | null
+  source: string
+  department: ProductDepartment
+}
+
+export interface RelatedArticleCache {
+  department: ProductDepartment
+  fetchedAt: string
+  articles: RelatedArticle[]
 }
 
 export interface MagazineSpread {

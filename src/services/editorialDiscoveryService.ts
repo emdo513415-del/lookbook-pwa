@@ -1,183 +1,118 @@
-import type { CatalogItem, RelatedArticle } from '../types/catalog'
+import { catalogDb } from '../db/catalogDb'
+import { ProductDepartment, type RelatedArticle, type RelatedArticleCache } from '../types/catalog'
 
-const cacheDurationMs = 30 * 60 * 1000
-const minimumRequestIntervalMs = 6000
-const articleCache = new Map<string, { expiresAt: number; articles: RelatedArticle[] }>()
-let lastRequestStartedAt = 0
+const rssEndpoint = 'https://lookbook-gdelt-proxy.emdo513415.workers.dev/rss'
+export const relatedArticlesCacheDurationMs = 6 * 60 * 60 * 1000
 
-interface SearchTerm {
-  brand: string
-  product: string
-  label: string
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object'
 }
 
-function quoteTerm(value: string): string {
-  return `"${value.replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim()}"`
-}
-
-function searchTermsFor(items: CatalogItem[]): SearchTerm[] {
-  const terms: SearchTerm[] = []
-  const seenBrands = new Set<string>()
-  for (const item of items) {
-    const brand = item.brand.trim()
-    const product = item.name.trim()
-    if (!product) continue
-    const key = (brand || product).toLocaleLowerCase()
-    if (seenBrands.has(key)) continue
-    seenBrands.add(key)
-    terms.push({ brand, product, label: brand || product })
-    if (terms.length === 4) break
-  }
-  return terms
-}
-
-function parsePublishedDate(value: unknown): string {
-  if (typeof value !== 'string') return ''
-  const compact = value.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/)
-  const date = compact
-    ? new Date(`${compact[1]}-${compact[2]}-${compact[3]}T${compact[4]}:${compact[5]}:${compact[6]}Z`)
-    : new Date(value)
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
-}
-
-function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase()
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
-  if (host.startsWith('[::') || host.startsWith('[fc') || host.startsWith('[fd') || host.startsWith('[fe80')) return true
-  const octets = host.split('.').map(Number)
-  if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) return false
-  const [first, second] = octets
-  return first === 0 || first === 10 || first === 127 || first >= 224 ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168)
-}
-
-function safeHttpsURL(value: unknown): string {
-  if (typeof value !== 'string') return ''
+function httpURL(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && url.hostname && !isPrivateHost(url.hostname)
-      ? url.toString()
-      : ''
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null
   } catch {
-    return ''
+    return null
   }
 }
 
-function relatedLabel(title: string, terms: SearchTerm[]): string {
-  const normalizedTitle = title.toLocaleLowerCase()
-  return terms.find((term) =>
-    normalizedTitle.includes(term.brand.toLocaleLowerCase()) ||
-    normalizedTitle.includes(term.product.toLocaleLowerCase())
-  )?.label ?? terms[0]?.label ?? 'this lookbook'
+function validDate(value: string): string {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) throw new Error('The editorial feed returned an invalid fetchedAt timestamp.')
+  return date.toISOString()
 }
 
-function gdeltProxyEndpoint(): URL {
-  const configuredURL = import.meta.env.VITE_GDELT_PROXY_URL?.trim()
-  if (!configuredURL) {
-    throw new Error('Related article search needs a trusted HTTPS GDELT proxy because the public API blocks browser requests. Configure VITE_GDELT_PROXY_URL.')
+function parseArticle(value: unknown, department: ProductDepartment, index: number): RelatedArticle {
+  if (!isRecord(value) || typeof value.title !== 'string' || !value.title.trim()) {
+    throw new Error(`The editorial feed returned an invalid article at position ${index + 1}.`)
   }
-  const endpoint = new URL(configuredURL)
-  const isLocalDevelopment = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(endpoint.hostname)
-  if (endpoint.protocol !== 'https:' && !isLocalDevelopment) {
-    throw new Error('VITE_GDELT_PROXY_URL must use HTTPS.')
+  if (typeof value.summary !== 'string' || typeof value.source !== 'string') {
+    throw new Error(`The editorial feed returned incomplete article details at position ${index + 1}.`)
   }
-  return endpoint
-}
+  if (value.imageUrl !== null && typeof value.imageUrl !== 'string') {
+    throw new Error(`The editorial feed returned an invalid imageUrl value at position ${index + 1}.`)
+  }
+  const url = httpURL(value.url)
+  if (!url) throw new Error(`The editorial feed returned an invalid article URL at position ${index + 1}.`)
+  if (value.department !== department) {
+    throw new Error(`The editorial feed returned an article for the wrong department at position ${index + 1}.`)
+  }
+  if (value.publishedAt !== null && typeof value.publishedAt !== 'string') {
+    throw new Error(`The editorial feed returned an invalid publishedAt value at position ${index + 1}.`)
+  }
+  const publishedAt = typeof value.publishedAt === 'string'
+    ? validDate(value.publishedAt)
+    : null
 
-async function waitForSearchSlot(signal?: AbortSignal): Promise<void> {
-  const delay = Math.max(0, lastRequestStartedAt + minimumRequestIntervalMs - Date.now())
-  if (!delay) return
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', cancel)
-      resolve()
-    }, delay)
-    const cancel = () => {
-      clearTimeout(timer)
-      reject(signal?.reason ?? new DOMException('Article search was cancelled.', 'AbortError'))
-    }
-    if (signal?.aborted) cancel()
-    else signal?.addEventListener('abort', cancel, { once: true })
-  })
-}
-
-function articleFromResult(value: unknown, terms: SearchTerm[]): RelatedArticle | null {
-  if (!value || typeof value !== 'object') return null
-  const result = value as Record<string, unknown>
-  const sourceURL = safeHttpsURL(result.url)
-  const title = typeof result.title === 'string' ? result.title.trim() : ''
-  if (!sourceURL || !title) return null
-  let sourceDomain = typeof result.domain === 'string' ? result.domain.trim() : ''
-  if (!sourceDomain) sourceDomain = new URL(sourceURL).hostname.replace(/^www\./, '')
   return {
-    id: sourceURL,
-    title,
-    sourceURL,
-    imageURL: safeHttpsURL(result.socialimage),
-    sourceDomain,
-    publishedAt: parsePublishedDate(result.seendate),
-    relatedTo: relatedLabel(title, terms)
+    id: url,
+    title: value.title.trim(),
+    url,
+    publishedAt,
+    summary: typeof value.summary === 'string' ? value.summary.trim() : '',
+    imageUrl: value.imageUrl === null ? null : httpURL(value.imageUrl),
+    source: typeof value.source === 'string' ? value.source.trim() : '',
+    department
   }
 }
 
-export async function discoverRelatedArticles(
-  items: CatalogItem[],
+function parseFeed(payload: unknown, department: ProductDepartment): RelatedArticleCache {
+  if (!isRecord(payload) || payload.department !== department || typeof payload.fetchedAt !== 'string' || !Array.isArray(payload.articles)) {
+    throw new Error(`The editorial feed returned an invalid response for ${department}.`)
+  }
+  return {
+    department,
+    fetchedAt: validDate(payload.fetchedAt),
+    articles: payload.articles.map((article, index) => parseArticle(article, department, index))
+  }
+}
+
+export async function readCachedRelatedArticles(
+  department: ProductDepartment
+): Promise<RelatedArticleCache | undefined> {
+  return catalogDb.relatedArticleCache.get(department)
+}
+
+export async function cacheRelatedArticles(feed: RelatedArticleCache): Promise<void> {
+  await catalogDb.relatedArticleCache.put(feed)
+}
+
+export async function fetchRelatedArticles(
+  department: ProductDepartment,
   signal?: AbortSignal
-): Promise<RelatedArticle[]> {
-  const terms = searchTermsFor(items)
-  if (!terms.length) return []
-
-  const query = terms.map(({ brand, product }) =>
-    brand && brand.toLocaleLowerCase() !== product.toLocaleLowerCase()
-      ? `${quoteTerm(brand)} AND ${quoteTerm(product)}`
-      : quoteTerm(product)
-  ).join(' OR ')
-  const cached = articleCache.get(query)
-  if (cached && cached.expiresAt > Date.now()) return cached.articles
-
-  const requestURL = gdeltProxyEndpoint()
-  requestURL.search = new URLSearchParams({
-    query,
-    mode: 'ArtList',
-    format: 'json',
-    maxrecords: '12',
-    sort: 'DateDesc',
-    timespan: '3months',
-    sourcelang: 'English'
-  }).toString()
-  await waitForSearchSlot(signal)
-  if (signal?.aborted) throw signal.reason ?? new DOMException('Article search was cancelled.', 'AbortError')
-  lastRequestStartedAt = Date.now()
-  const response = await fetch(requestURL, { signal, headers: { Accept: 'application/json' } })
+): Promise<RelatedArticleCache> {
+  const url = new URL(rssEndpoint)
+  url.searchParams.set('department', department)
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal
+    })
+  } catch (caught) {
+    if (signal?.aborted) throw caught
+    throw new Error('The editorial feed could not be reached. Check your connection or the Worker’s CORS settings, then try again.')
+  }
   const responseText = await response.text()
+  if (!response.ok) {
+    let detail = `The editorial feed is temporarily unavailable (HTTP ${response.status}). Try again.`
+    try {
+      const errorPayload: unknown = JSON.parse(responseText)
+      if (isRecord(errorPayload) && typeof errorPayload.error === 'string') detail = errorPayload.error
+    } catch {
+      // Keep non-JSON upstream failures generic.
+    }
+    throw new Error(detail || `Editorial feed returned ${response.status}.`)
+  }
+
   let payload: unknown
   try {
     payload = JSON.parse(responseText)
   } catch {
-    const message = responseText.trim().slice(0, 180)
-    if (/limit requests/i.test(message)) {
-      throw new Error('GDELT is temporarily rate-limiting article searches. Try again in a few seconds.')
-    }
-    throw new Error(message || 'Related article search returned invalid JSON.')
+    throw new Error('The editorial feed returned invalid JSON.')
   }
-  if (!response.ok) {
-    const detail = payload && typeof payload === 'object' && 'error' in payload &&
-      typeof payload.error === 'string'
-      ? payload.error
-      : `Related article search returned ${response.status}.`
-    throw new Error(detail)
-  }
-  if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { articles?: unknown }).articles)) {
-    throw new Error('Related article search returned an invalid response.')
-  }
-  const articles = (payload as { articles: unknown[] }).articles
-    .map((result) => articleFromResult(result, terms))
-    .filter((article): article is RelatedArticle => article !== null)
-    .filter((article, index, results) => results.findIndex((entry) => entry.sourceURL === article.sourceURL) === index)
-    .slice(0, 8)
-
-  articleCache.set(query, { expiresAt: Date.now() + cacheDurationMs, articles })
-  return articles
+  return parseFeed(payload, department)
 }

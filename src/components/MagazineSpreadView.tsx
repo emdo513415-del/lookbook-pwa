@@ -115,7 +115,7 @@ export function MagazineSpreadView({
         )}
       </section>
 
-      <RelatedArticlesSection items={items} />
+      <RelatedArticlesSection department={spread.department} />
     </main>
   )
 }

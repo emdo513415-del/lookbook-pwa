@@ -6,6 +6,7 @@ import type {
   EditorialArticle,
   NotionLink,
   RecommendationHistory,
+  RelatedArticleCache,
   SettingsRecord,
   WeeklyFeedRecord
 } from '../types/catalog'
@@ -18,6 +19,7 @@ class LookbookDatabase extends Dexie {
   settings!: EntityTable<SettingsRecord, 'key'>
   notionLinks!: EntityTable<NotionLink, 'catalogItemId'>
   recommendationHistory!: EntityTable<RecommendationHistory, 'id'>
+  relatedArticleCache!: EntityTable<RelatedArticleCache, 'department'>
   weeklyFeed!: EntityTable<WeeklyFeedRecord, 'key'>
 
   constructor() {
@@ -38,6 +40,16 @@ class LookbookDatabase extends Dexie {
       notionLinks: 'catalogItemId, notionPageId',
       recommendationHistory: 'id, createdAt',
       weeklyFeed: 'key'
+    })
+    this.version(4).stores({
+      catalogItems: 'id, department, brand, status, addedDate, url, *tags',
+      brandMeta: 'brandName, lastSeenAt',
+      articles: 'id, department, addedDate',
+      settings: 'key',
+      notionLinks: 'catalogItemId, notionPageId',
+      recommendationHistory: 'id, createdAt',
+      weeklyFeed: 'key',
+      relatedArticleCache: 'department'
     })
   }
 }

@@ -1,17 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, Newspaper, RefreshCw, X } from 'lucide-react'
-import { discoverRelatedArticles } from '../services/editorialDiscoveryService'
-import { fetchProductMetadata } from '../services/productMetadataService'
-import type { CatalogItem, RelatedArticle } from '../types/catalog'
+import {
+  cacheRelatedArticles,
+  fetchRelatedArticles,
+  readCachedRelatedArticles,
+  relatedArticlesCacheDurationMs
+} from '../services/editorialDiscoveryService'
+import type { ProductDepartment, RelatedArticle, RelatedArticleCache } from '../types/catalog'
 
 interface RelatedArticlesSectionProps {
-  items: CatalogItem[]
+  department: ProductDepartment
 }
 
-function publisherPreview(value: string | undefined): string {
-  const words = value?.trim().replace(/\s+/g, ' ').split(' ').filter(Boolean) ?? []
+function shortSummary(value: string, maximum = 36): string {
+  const words = value.trim().replace(/\s+/g, ' ').split(' ').filter(Boolean)
   if (!words.length) return ''
-  return words.length > 45 ? `${words.slice(0, 45).join(' ')}…` : words.join(' ')
+  return words.length > maximum ? `${words.slice(0, maximum).join(' ')}…` : words.join(' ')
 }
 
 function RelatedArticleCard({
@@ -21,7 +25,7 @@ function RelatedArticleCard({
   article: RelatedArticle
   onSelect: (article: RelatedArticle) => void
 }) {
-  const [imageUnavailable, setImageUnavailable] = useState(!article.imageURL)
+  const [imageUnavailable, setImageUnavailable] = useState(!article.imageUrl)
   return (
     <button
       type="button"
@@ -31,39 +35,18 @@ function RelatedArticleCard({
     >
       <div className="overflow-hidden bg-surface">
         {!imageUnavailable
-          ? <img src={article.imageURL} alt="" loading="lazy" onError={() => setImageUnavailable(true)} className="w-full object-cover transition duration-500 hover:scale-[1.02]" />
+          ? <img src={article.imageUrl ?? undefined} alt="" loading="lazy" onError={() => setImageUnavailable(true)} className="w-full object-cover transition duration-500 hover:scale-[1.02]" />
           : <div className="flex aspect-[4/3] items-center justify-center text-muted"><Newspaper size={28} strokeWidth={1} /></div>}
       </div>
       <span className="mt-2 block font-editorial text-xl leading-tight">{article.title}</span>
       <span className="mt-1 block text-[10px] leading-5 text-muted">
-        Recent coverage of {article.relatedTo} · {article.sourceDomain}
+        {shortSummary(article.summary) || `Recent coverage from ${article.source || 'the editorial desk'}`}
       </span>
     </button>
   )
 }
 
 function RelatedArticleModal({ article, onClose }: { article: RelatedArticle; onClose: () => void }) {
-  const [summary, setSummary] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void fetchProductMetadata(article.sourceURL, controller.signal)
-      .then((metadata) => {
-        setSummary(publisherPreview(metadata.description))
-        setError('')
-      })
-      .catch((caught: unknown) => {
-        if (controller.signal.aborted) return
-        setError(caught instanceof Error ? caught.message : 'The publisher preview could not be loaded.')
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [article])
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -78,26 +61,16 @@ function RelatedArticleModal({ article, onClose }: { article: RelatedArticle; on
         <div className="mb-5 flex items-start justify-between gap-5">
           <div>
             <p className="mb-2 text-[9px] uppercase tracking-[0.17em] text-muted">
-              {article.sourceDomain}{article.publishedAt ? ` · ${new Date(article.publishedAt).toLocaleDateString()}` : ''}
+              {article.source}{article.publishedAt ? ` · ${new Date(article.publishedAt).toLocaleDateString()}` : ''}
             </p>
             <h2 id="related-article-title" className="font-editorial text-3xl leading-tight sm:text-4xl">{article.title}</h2>
           </div>
           <button type="button" onClick={onClose} aria-label="Close article preview" className="rounded-full p-2 hover:bg-surface"><X size={19} /></button>
         </div>
-        {article.imageURL && <img src={article.imageURL} alt="" className="mb-5 max-h-[45vh] w-full bg-surface object-cover" />}
-        <p className="mb-4 text-[9px] uppercase tracking-[0.16em] text-muted">Publisher preview · related to {article.relatedTo}</p>
-        {loading ? (
-          <p role="status" className="border border-line bg-surface/35 px-4 py-4 text-sm text-muted">Loading the publisher’s short description…</p>
-        ) : summary ? (
-          <p className="font-editorial text-xl leading-relaxed">{summary}</p>
-        ) : (
-          <p role={error ? 'status' : undefined} className="text-sm leading-6 text-muted">
-            {error ? 'A publisher preview is unavailable in this browser. You can read the article at its original source.' : 'The publisher did not provide a short description. Open the source to read the article.'}
-          </p>
-        )}
-        {error && <p className="mt-3 text-xs leading-5 text-muted">{error}</p>}
-        <p className="mt-5 border-t border-line pt-4 text-[10px] leading-5 text-muted">This preview shows only a brief publisher description; the full article remains on its original site.</p>
-        <a href={article.sourceURL} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex items-center gap-2 bg-ink px-4 py-3 text-[9px] uppercase tracking-[0.15em] text-paper">
+        {article.imageUrl && <img src={article.imageUrl} alt="" className="mb-5 max-h-[45vh] w-full bg-surface object-cover" />}
+        <p className="mb-4 text-[9px] uppercase tracking-[0.16em] text-muted">From the {article.department} desk</p>
+        <p className="font-editorial text-xl leading-relaxed">{shortSummary(article.summary, 100) || 'No article summary is available.'}</p>
+        <a href={article.url} target="_blank" rel="noopener noreferrer" className="mt-6 inline-flex items-center gap-2 bg-ink px-4 py-3 text-[9px] uppercase tracking-[0.15em] text-paper">
           Read at source <ExternalLink size={13} />
         </a>
       </section>
@@ -105,67 +78,138 @@ function RelatedArticleModal({ article, onClose }: { article: RelatedArticle; on
   )
 }
 
-export function RelatedArticlesSection({ items }: RelatedArticlesSectionProps) {
+export function RelatedArticlesSection({ department }: RelatedArticlesSectionProps) {
   const [articles, setArticles] = useState<RelatedArticle[]>([])
   const [selectedArticle, setSelectedArticle] = useState<RelatedArticle | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [fetchedAt, setFetchedAt] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine)
   const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-  const searchKey = items
-    .map((item) => `${item.brand.trim().toLocaleLowerCase()}:${item.name.trim().toLocaleLowerCase()}`)
-    .join('|')
+  const [notice, setNotice] = useState('')
+  const [retryVersion, setRetryVersion] = useState(0)
+  const handledRetryVersion = useRef(0)
 
   useEffect(() => {
-    if (!items.length) {
-      setArticles([])
-      setError('')
-      return
+    const handleOnline = () => setOnline(navigator.onLine)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOnline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOnline)
     }
+  }, [])
 
+  useEffect(() => {
     const controller = new AbortController()
+    let active = true
+    const forceRefresh = retryVersion !== handledRetryVersion.current
+    handledRetryVersion.current = retryVersion
     setLoading(true)
-    setArticles([])
-    setSelectedArticle(null)
     setError('')
-    void discoverRelatedArticles(items, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setArticles(result)
-      })
-      .catch((caught: unknown) => {
-        if (controller.signal.aborted) return
-        setArticles([])
-        setError(caught instanceof Error ? caught.message : 'Related article search failed.')
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [items, retry, searchKey])
+    setNotice('')
+    setArticles([])
+    setFetchedAt('')
 
-  if (!items.length) return null
+    void (async () => {
+      let cached: RelatedArticleCache | undefined
+      let cacheReadError = ''
+      try {
+        cached = await readCachedRelatedArticles(department)
+      } catch (caught) {
+        cacheReadError = caught instanceof Error ? caught.message : 'The saved article cache could not be read.'
+      }
+      if (!active) return
+      if (cached) {
+        setArticles(cached.articles)
+        setFetchedAt(cached.fetchedAt)
+      }
+
+      if (!online) {
+        if (cached?.articles.length) setNotice(`Offline · showing saved ${department} coverage.`)
+        else if (cached) setNotice(`Offline · no articles were in the last saved ${department} feed.`)
+        else setError(`No saved ${department} articles are available offline. Reconnect and try again.`)
+        setLoading(false)
+        return
+      }
+
+      const age = cached ? Date.now() - Date.parse(cached.fetchedAt) : Number.POSITIVE_INFINITY
+      const cacheIsFresh = Boolean(cached && age >= 0 && age < relatedArticlesCacheDurationMs)
+      if (cacheIsFresh && !forceRefresh) {
+        if (cacheReadError) setNotice(cacheReadError)
+        setLoading(false)
+        return
+      }
+      if (cached) setNotice(`Refreshing saved ${department} coverage…`)
+
+      try {
+        const feed = await fetchRelatedArticles(department, controller.signal)
+        if (!active) return
+        setArticles(feed.articles)
+        const keepPreviousOfflineCache = !feed.articles.length && Boolean(cached?.articles.length)
+        setFetchedAt(keepPreviousOfflineCache ? cached?.fetchedAt ?? '' : feed.fetchedAt)
+        setError('')
+        setNotice(keepPreviousOfflineCache ? `No new ${department} coverage. Saved articles remain available offline.` : '')
+        if (!keepPreviousOfflineCache) {
+          try {
+            await cacheRelatedArticles(feed)
+          } catch (caught) {
+            const reason = caught instanceof Error ? caught.message : 'IndexedDB could not save the article cache.'
+            setNotice(`Articles loaded, but could not be saved for offline reading: ${reason}`)
+          }
+        }
+      } catch (caught) {
+        if (!active || controller.signal.aborted) return
+        const reason = caught instanceof Error ? caught.message : 'The editorial feed could not be loaded.'
+        if (cached?.articles.length) setNotice(`Showing saved ${department} coverage. Refresh failed: ${reason}`)
+        else setError(reason)
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [department, online, retryVersion])
+
+  const retrySearch = () => setRetryVersion((current) => current + 1)
 
   return (
     <>
       <section className="mt-12 border-t border-line pt-7 sm:mt-16 sm:pt-9">
         <div className="mb-5 flex items-end justify-between border-b border-line pb-3">
           <div>
-            <p className="text-[9px] uppercase tracking-[0.18em] text-muted">Recent coverage · GDELT</p>
-            <h2 className="mt-1 font-editorial text-3xl sm:text-4xl">Around this edit</h2>
-            <p className="mt-2 text-[10px] leading-5 text-muted">Searches send up to four visible brand/item names to GDELT via the configured proxy. Results are not saved to your catalog.</p>
+            <p className="text-[9px] uppercase tracking-[0.18em] text-muted">Related editorial · {department}</p>
+            <h2 className="mt-1 font-editorial text-3xl sm:text-4xl">From the journal</h2>
+            {fetchedAt && <p className="mt-2 text-[10px] leading-5 text-muted">Saved {new Date(fetchedAt).toLocaleString()}</p>}
           </div>
-          {loading && <span className="text-[9px] uppercase tracking-[0.12em] text-muted">Searching…</span>}
+          {loading && <span role="status" className="text-[9px] uppercase tracking-[0.12em] text-muted">{articles.length ? 'Refreshing…' : 'Loading…'}</span>}
         </div>
+        {notice && <p role="status" className="mb-4 border border-line bg-surface/35 px-4 py-3 text-xs leading-5 text-muted">{notice}</p>}
         {error ? (
           <div className="flex flex-wrap items-center justify-between gap-3 border border-line bg-surface/35 px-4 py-4">
             <p role="alert" className="text-sm text-muted">{error}</p>
-            <button type="button" onClick={() => setRetry((current) => current + 1)} className="inline-flex items-center gap-2 text-[9px] uppercase tracking-[0.12em]"><RefreshCw size={13} /> Try again</button>
+            <button type="button" onClick={retrySearch} className="inline-flex items-center gap-2 text-[9px] uppercase tracking-[0.12em]"><RefreshCw size={13} /> Try again</button>
           </div>
         ) : articles.length ? (
-          <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
-            {articles.map((article) => <RelatedArticleCard key={article.id} article={article} onSelect={setSelectedArticle} />)}
-          </div>
+          <>
+            <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
+              {articles.map((article) => <RelatedArticleCard key={article.id} article={article} onSelect={setSelectedArticle} />)}
+            </div>
+            <button type="button" onClick={retrySearch} disabled={!online || loading} className="mt-2 inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] text-muted hover:bg-surface disabled:opacity-50">
+              <RefreshCw size={13} /> Refresh articles
+            </button>
+          </>
         ) : !loading ? (
-          <p className="border border-line bg-surface/35 px-5 py-5 text-sm leading-6 text-muted">No recent English-language coverage matched the products visible on this page.</p>
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-line bg-surface/35 px-5 py-5">
+            <p className="text-sm leading-6 text-muted">
+              {online
+                ? `No related articles are available for ${department} right now. Try again later.`
+                : `No saved ${department} articles are available offline. Reconnect to load this department’s coverage.`}
+            </p>
+            <button type="button" onClick={retrySearch} disabled={!online} className="inline-flex items-center gap-2 text-[9px] uppercase tracking-[0.12em] disabled:opacity-50"><RefreshCw size={13} /> Retry</button>
+          </div>
         ) : null}
       </section>
       {selectedArticle && <RelatedArticleModal article={selectedArticle} onClose={() => setSelectedArticle(null)} />}

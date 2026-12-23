@@ -3,7 +3,6 @@ import { Plus } from 'lucide-react'
 import { loadWeeklyFeed, type WeeklyFeedSelection } from '../services/weeklyFeedService'
 import type { CatalogItem, ItemInteractionStatus } from '../types/catalog'
 import { ProductCard } from './ProductCard'
-import { RelatedArticlesSection } from './RelatedArticlesSection'
 
 interface WeeklyFeedViewProps {
   items: CatalogItem[]
@@ -96,7 +95,6 @@ export function WeeklyFeedView({ items, gestureMode, onStatus, onInspect, onAddL
           )}
         </section>
       )}
-      {selection?.items.length ? <RelatedArticlesSection items={selection.items} /> : null}
     </main>
   )
 }
