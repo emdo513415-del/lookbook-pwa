@@ -109,7 +109,10 @@ function MagazineApp() {
     [brands]
   )
   const currentBrand = activeBrand ? prioritizedBrands.find((brand) => brand.brandName === activeBrand) : undefined
-  const brandItems = activeBrand ? items.filter((item) => item.brand === activeBrand) : []
+  const brandItems = useMemo(
+    () => activeBrand ? items.filter((item) => item.brand === activeBrand) : [],
+    [activeBrand, items]
+  )
 
   useEffect(() => {
     if (!loading && !settings.onboardingComplete && !addLinkOpen) setSettingsOpen(true)

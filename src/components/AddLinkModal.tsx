@@ -33,7 +33,7 @@ export function AddLinkModal({
   onClose, onSaveItem, onSaveArticle
 }: AddLinkModalProps) {
   const isEditing = Boolean(existingArticle)
-  const [kind, setKind] = useState<LinkKind>(existingArticle ? 'article' : 'product')
+  const kind: LinkKind = existingArticle ? 'article' : 'product'
   const [url, setUrl] = useState(existingArticle?.sourceURL ?? initialUrl)
   const [title, setTitle] = useState(existingArticle?.title ?? initialTitle)
   const [brand, setBrand] = useState('')
@@ -245,14 +245,9 @@ export function AddLinkModal({
           </div>
           <button onClick={onClose} aria-label="Close add link" className="rounded-full p-2 hover:bg-surface"><X size={19} /></button>
         </div>
-        {!isEditing && (
-          <div className="mt-5 grid grid-cols-2 border-b border-line">
-            {(['product', 'article'] as const).map((option) => <button key={option} onClick={() => setKind(option)} className={`border-b-2 py-3 text-[9px] uppercase tracking-[0.15em] ${kind === option ? 'border-ink' : 'border-transparent text-muted'}`}>{option === 'product' ? 'Product' : 'Editorial article'}</button>)}
-          </div>
-        )}
         <p className="mt-4 text-[10px] leading-5 text-muted">{kind === 'product'
           ? 'Product details are looked up automatically when a valid link is entered. Confirm the price in USD and image URL; enter either manually if the source does not provide it.'
-          : 'Share an article link or paste it here. Add the article text so its summary stays grounded in the content you provide.'}</p>
+          : 'Edit this previously saved article. New related coverage is discovered automatically from the products shown on each page.'}</p>
         <form onSubmit={submit} className="mt-5 space-y-4">
           <div>
             <label htmlFor="source-url" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Source URL</label>

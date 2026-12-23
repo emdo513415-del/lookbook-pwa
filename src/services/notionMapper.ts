@@ -11,6 +11,7 @@ type NotionProperty = {
   title?: NotionRichText[]
   rich_text?: NotionRichText[]
   select?: { name?: string } | null
+  status?: { name?: string } | null
   multi_select?: { name?: string }[]
   number?: number | null
   url?: string | null
@@ -25,7 +26,7 @@ function richText(value: NotionProperty | undefined): string {
 }
 
 function selectName(value: NotionProperty | undefined): string {
-  return value?.select?.name ?? ''
+  return value?.select?.name ?? value?.status?.name ?? ''
 }
 
 function notesForNotion(item: CatalogItem): string {
@@ -70,7 +71,11 @@ function notesFromNotion(value: string): Pick<CatalogItem,
   }
 }
 
-export function catalogItemToNotionProperties(item: CatalogItem): Record<NotionPropertyKey, unknown> {
+export function catalogItemToNotionProperties(
+  item: CatalogItem,
+  statusType: 'select' | 'status' = 'select',
+  statusName: string = item.status
+): Record<NotionPropertyKey, unknown> {
   return {
     [NotionPropertyKey.Name]: { title: [{ text: { content: item.name } }] },
     [NotionPropertyKey.Brand]: { rich_text: [{ text: { content: item.brand } }] },
@@ -78,7 +83,9 @@ export function catalogItemToNotionProperties(item: CatalogItem): Record<NotionP
     [NotionPropertyKey.ImageURL]: { url: item.imageURL || null },
     [NotionPropertyKey.Price]: { number: item.price },
     [NotionPropertyKey.Tags]: { multi_select: item.tags.map((name) => ({ name })) },
-    [NotionPropertyKey.Status]: { select: { name: item.status } },
+    [NotionPropertyKey.Status]: statusType === 'status'
+      ? { status: { name: statusName } }
+      : { select: { name: statusName } },
     [NotionPropertyKey.AddedDate]: { date: { start: item.addedDate.slice(0, 10) } },
     [NotionPropertyKey.NotesAndSpecs]: { rich_text: [{ text: { content: notesForNotion(item) } }] },
     [NotionPropertyKey.URL]: { url: item.url || null }
@@ -88,7 +95,7 @@ export function catalogItemToNotionProperties(item: CatalogItem): Record<NotionP
 export function notionPageToCatalogItem(page: NotionPage, localId: string): CatalogItem {
   const properties = page.properties
   const department = selectName(properties[NotionPropertyKey.Department])
-  const status = selectName(properties[NotionPropertyKey.Status]) || 'neutral'
+  const status = selectName(properties[NotionPropertyKey.Status]).toLowerCase() || 'neutral'
   const name = richText(properties[NotionPropertyKey.Name])
 
   if (!name) throw new Error(`Notion page ${page.id} has no Name value.`)

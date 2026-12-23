@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { loadWeeklyFeed, type WeeklyFeedSelection } from '../services/weeklyFeedService'
 import type { CatalogItem, ItemInteractionStatus } from '../types/catalog'
 import { ProductCard } from './ProductCard'
+import { RelatedArticlesSection } from './RelatedArticlesSection'
 
 interface WeeklyFeedViewProps {
   items: CatalogItem[]
@@ -90,11 +91,12 @@ export function WeeklyFeedView({ items, gestureMode, onStatus, onInspect, onAddL
             <button onClick={onAddLink} className="flex min-h-48 w-full flex-col items-center justify-center gap-3 border border-dashed border-line text-center transition hover:bg-surface/40">
               <Plus size={19} />
               <span className="font-editorial text-2xl">Add the first piece</span>
-              <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Paste a product or editorial link</span>
+              <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Paste a product link</span>
             </button>
           )}
         </section>
       )}
+      {selection?.items.length ? <RelatedArticlesSection items={selection.items} /> : null}
     </main>
   )
 }

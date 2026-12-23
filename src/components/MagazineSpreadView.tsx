@@ -1,5 +1,6 @@
 import { ArrowDownRight, Pencil, Plus } from 'lucide-react'
 import { ProductCard } from './ProductCard'
+import { RelatedArticlesSection } from './RelatedArticlesSection'
 import type { CatalogItem, EditorialArticle, MagazineSpread, ItemInteractionStatus } from '../types/catalog'
 
 interface MagazineSpreadViewProps {
@@ -82,7 +83,7 @@ export function MagazineSpreadView({
           <button onClick={onAddLink} className="flex min-h-40 w-full flex-col items-center justify-center gap-3 border border-dashed border-line text-center transition hover:bg-surface/40">
             <Plus size={19} />
             <span className="font-editorial text-2xl">Add the first piece to this spread</span>
-            <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Paste a product or editorial link</span>
+            <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Paste a product link</span>
           </button>
         )}
       </section>
@@ -113,6 +114,8 @@ export function MagazineSpreadView({
           </p>
         )}
       </section>
+
+      <RelatedArticlesSection items={items} />
     </main>
   )
 }

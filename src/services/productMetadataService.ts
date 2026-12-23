@@ -148,7 +148,7 @@ function parseProxyResponse(value: MetadataProxyResponse, pageURL: string): Prod
   }
 }
 
-export async function fetchProductMetadata(pageURL: string): Promise<ProductMetadata> {
+export async function fetchProductMetadata(pageURL: string, signal?: AbortSignal): Promise<ProductMetadata> {
   const parsedURL = new URL(pageURL)
   if (parsedURL.protocol !== 'https:' && parsedURL.protocol !== 'http:') {
     throw new Error('Only http and https product links can be inspected.')
@@ -158,7 +158,8 @@ export async function fetchProductMetadata(pageURL: string): Promise<ProductMeta
     const response = await fetch(metadataProxyURL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ url: parsedURL.toString() })
+      body: JSON.stringify({ url: parsedURL.toString() }),
+      signal
     })
     if (!response.ok) throw new Error(`Metadata service returned ${response.status}.`)
     const result: unknown = await response.json()
@@ -168,8 +169,9 @@ export async function fetchProductMetadata(pageURL: string): Promise<ProductMeta
 
   let response: Response
   try {
-    response = await fetch(parsedURL, { headers: { Accept: 'text/html,application/xhtml+xml' } })
-  } catch {
+    response = await fetch(parsedURL, { headers: { Accept: 'text/html,application/xhtml+xml' }, signal })
+  } catch (caught) {
+    if (signal?.aborted) throw caught
     throw new Error('This site blocks direct metadata access. Configure a trusted metadata proxy and try again.')
   }
   if (!response.ok) throw new Error(`The product page returned ${response.status}.`)

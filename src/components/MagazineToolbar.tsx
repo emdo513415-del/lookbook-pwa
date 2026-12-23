@@ -37,7 +37,7 @@ export function MagazineToolbar({
           </div>
         </div>
         <nav className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-          <button onClick={onAddLink} aria-label="Add a product or article link" title="Add link" className="flex h-10 w-10 items-center justify-center rounded-full transition hover:bg-surface sm:w-11"><Plus size={19} /></button>
+          <button onClick={onAddLink} aria-label="Add a product link" title="Add product" className="flex h-10 w-10 items-center justify-center rounded-full transition hover:bg-surface sm:w-11"><Plus size={19} /></button>
           <button onClick={onAssistant} aria-label="Ask about this spread" title="Ask this spread" className="flex h-10 w-10 items-center justify-center rounded-full transition hover:bg-surface sm:w-11"><Sparkles size={18} /></button>
           <button onClick={onToggleGesture} aria-label={gestureMode ? 'Turn markup mode off' : 'Turn markup mode on'} aria-pressed={gestureMode} title={gestureMode ? 'Markup mode on' : 'Markup mode'} className={`flex h-10 w-10 items-center justify-center rounded-full transition hover:bg-surface sm:w-11 ${gestureMode ? 'bg-surface' : ''}`}>
             <CircleSlash size={18} />

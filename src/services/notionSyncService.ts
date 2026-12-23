@@ -1,7 +1,7 @@
 import { catalogDb } from '../db/catalogDb'
 import { createUUID } from '../utils/createUUID'
 import { catalogItemToNotionProperties, notionPageToCatalogItem, type NotionPage } from './notionMapper'
-import { departments, NotionPropertyKey, type AppSettings, type BrandMeta, type CatalogItem, type NotionLink } from '../types/catalog'
+import { departments, NotionPropertyKey, type AppSettings, type BrandMeta, type CatalogItem, type ItemInteractionStatus, type NotionLink } from '../types/catalog'
 
 const notionVersion = '2022-06-28'
 const directApiRoot = 'https://api.notion.com/v1'
@@ -74,6 +74,38 @@ async function fetchDatabasePages(settings: AppSettings): Promise<NotionPage[]> 
   } while (cursor)
 
   return pages
+}
+
+async function getStatusPropertyConfiguration(settings: AppSettings): Promise<{
+  type: 'select' | 'status'
+  statusNames: Map<ItemInteractionStatus, string>
+}> {
+  const database = await notionRequest<{
+    properties?: Record<string, {
+      type?: string
+      select?: { options?: Array<{ name?: string }> }
+      status?: { options?: Array<{ name?: string }> }
+    }>
+  }>(settings, `/databases/${encodeURIComponent(settings.notionDatabaseId)}`, 'GET')
+  const statusProperty = database.properties?.[NotionPropertyKey.Status]
+  const propertyType = statusProperty?.type
+  if (propertyType === 'select') return { type: 'select', statusNames: new Map() }
+  if (propertyType === 'status') {
+    const expectedStatuses: ItemInteractionStatus[] = ['neutral', 'liked', 'disliked', 'shortlisted']
+    const options = statusProperty?.status?.options ?? []
+    const statusNames = new Map<ItemInteractionStatus, string>()
+    const missingStatuses: string[] = []
+    for (const status of expectedStatuses) {
+      const optionName = options.find((option) => option.name?.toLowerCase() === status)?.name
+      if (optionName) statusNames.set(status, optionName)
+      else missingStatuses.push(status)
+    }
+    if (missingStatuses.length) {
+      throw new Error(`Notion's native Status property is missing options: ${missingStatuses.join(', ')}. Add these options in Notion or change the property to Select.`)
+    }
+    return { type: 'status', statusNames }
+  }
+  throw new Error(`Notion database property "${NotionPropertyKey.Status}" must be a select or status property; found ${propertyType ?? 'no property'}.`)
 }
 
 function normalizeNotionId(value: string, label: string): string {
@@ -156,6 +188,7 @@ export async function syncNotion(settings: AppSettings): Promise<{
   if (!settings.notionApiKey.trim()) throw new Error('Enter a Notion integration key before syncing.')
   const database = await findOrCreateDatabase(settings)
   const syncSettings = { ...settings, notionDatabaseId: database.databaseId }
+  const statusProperty = await getStatusPropertyConfiguration(syncSettings)
 
   const remotePages = await fetchDatabasePages(syncSettings)
   const remotePageIds = new Set(remotePages.map((page) => page.id))
@@ -241,11 +274,11 @@ export async function syncNotion(settings: AppSettings): Promise<{
       : undefined
     const page = link
       ? await notionRequest<{ id: string; last_edited_time?: string }>(syncSettings, `/pages/${encodeURIComponent(link.notionPageId)}`, 'PATCH', {
-          properties: catalogItemToNotionProperties(item)
+          properties: catalogItemToNotionProperties(item, statusProperty.type, statusProperty.statusNames.get(item.status) ?? item.status)
         })
       : await notionRequest<{ id: string; last_edited_time?: string }>(syncSettings, '/pages', 'POST', {
           parent: { database_id: database.databaseId },
-          properties: catalogItemToNotionProperties(item)
+          properties: catalogItemToNotionProperties(item, statusProperty.type, statusProperty.statusNames.get(item.status) ?? item.status)
         })
 
     const syncedAt = new Date().toISOString()

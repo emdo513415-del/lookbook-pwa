@@ -1,5 +1,6 @@
 import { ArrowLeft, Clock3 } from 'lucide-react'
 import { ProductCard } from './ProductCard'
+import { RelatedArticlesSection } from './RelatedArticlesSection'
 import type { BrandMeta, CatalogItem, ItemInteractionStatus } from '../types/catalog'
 
 interface BrandPageProps {
@@ -35,6 +36,7 @@ export function BrandPage({ brand, items, gestureMode, onBack, onStatus, onInspe
           <button onClick={onAddLink} className="mt-4 text-[9px] uppercase tracking-[0.15em] underline underline-offset-4">Add a link</button>
         </div>
       )}
+      <RelatedArticlesSection items={items} />
     </main>
   )
 }

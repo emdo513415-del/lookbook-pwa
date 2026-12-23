@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VITE_BASE_PATH: /${{ github.event.repository.name }}/
+      VITE_GDELT_PROXY_URL: ${{ vars.VITE_GDELT_PROXY_URL || 'https://lookbook-gdelt-proxy.emdo513415.workers.dev/api/gdelt' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

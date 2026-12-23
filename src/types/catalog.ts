@@ -48,6 +48,16 @@ export interface EditorialArticle {
   addedDate: string
 }
 
+export interface RelatedArticle {
+  id: string
+  title: string
+  sourceURL: string
+  imageURL: string
+  sourceDomain: string
+  publishedAt: string
+  relatedTo: string
+}
+
 export interface MagazineSpread {
   id: string
   department: ProductDepartment
