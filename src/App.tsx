@@ -51,7 +51,7 @@ function getAutoSyncConnectionKey(apiKey: string, databaseId: string, parentPage
 function MagazineApp() {
   const {
     items, brands, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
-    saveSettings, saveItem, saveArticle, markBrandSeen, setActiveSpreadIndex, setGestureMode,
+    saveSettings, saveItem, deleteItem: deleteCatalogItem, saveArticle, markBrandSeen, setActiveSpreadIndex, setGestureMode,
     syncWithNotion, resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   } = useCatalog()
 
@@ -70,8 +70,10 @@ function MagazineApp() {
   const [syncing, setSyncing] = useState(false)
   const [sampleDataPresent, setSampleDataPresent] = useState(false)
   const [online, setOnline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine)
+  const [focusSequence, setFocusSequence] = useState(0)
   const lastRecommendationKey = useRef('')
-  const autoSyncConnection = useRef('')
+  const processedFocusSequence = useRef(0)
+  const autoSyncState = useRef({ connectionKey: '', online: false, lastSyncAt: 0 })
   const syncInProgress = useRef(false)
 
   const entries = useMemo<SpreadEntry[]>(() => [
@@ -146,6 +148,23 @@ function MagazineApp() {
     }
   }, [])
 
+  useEffect(() => {
+    let lastSignalAt = 0
+    const handleVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastSignalAt < 1000) return
+      lastSignalAt = now
+      setFocusSequence((current) => current + 1)
+    }
+    window.addEventListener('focus', handleVisible)
+    document.addEventListener('visibilitychange', handleVisible)
+    return () => {
+      window.removeEventListener('focus', handleVisible)
+      document.removeEventListener('visibilitychange', handleVisible)
+    }
+  }, [])
+
   const handleSync = useCallback(async () => {
     if (!online) {
       setActionError('Notion sync is unavailable while offline. Your local catalog remains available.')
@@ -153,28 +172,43 @@ function MagazineApp() {
     }
     if (syncInProgress.current) return
     syncInProgress.current = true
+    autoSyncState.current = {
+      connectionKey: getAutoSyncConnectionKey(settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId),
+      online: true,
+      lastSyncAt: Date.now()
+    }
     setSyncing(true)
     setActionError('')
     setStatusMessage('')
     try {
       const result = await syncWithNotion()
-      setStatusMessage(`${result.databaseCreated ? 'Notion database created · ' : ''}Notion sync complete · ${result.pulled} pulled · ${result.pushed} pushed`)
+      setStatusMessage(`${result.databaseCreated ? 'Notion database created · ' : ''}Notion sync complete · ${result.pulled} pulled · ${result.pushed} pushed · ${result.removed} removed`)
     } catch (caught) {
       setActionError(displayError(caught))
     } finally {
       syncInProgress.current = false
       setSyncing(false)
     }
-  }, [online, syncWithNotion])
+  }, [online, settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId, syncWithNotion])
 
   useEffect(() => {
+    const focusRequested = processedFocusSequence.current !== focusSequence
+    processedFocusSequence.current = focusSequence
     const hasCredentials = Boolean(settings.notionApiKey.trim())
     const hasTarget = Boolean(settings.notionDatabaseId.trim() || settings.notionParentPageId.trim())
     const connectionKey = getAutoSyncConnectionKey(settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId)
-    if (!online || !hasCredentials || !hasTarget || autoSyncConnection.current === connectionKey) return
-    autoSyncConnection.current = connectionKey
+    const previous = autoSyncState.current
+    if (!online || !hasCredentials || !hasTarget) {
+      autoSyncState.current = { ...previous, connectionKey, online: false }
+      return
+    }
+    const isNewConnection = previous.connectionKey !== connectionKey
+    const reconnected = !previous.online
+    const focusSyncDue = focusRequested && Date.now() - previous.lastSyncAt >= 60_000
+    if (!isNewConnection && !reconnected && !focusSyncDue) return
+    autoSyncState.current = { connectionKey, online: true, lastSyncAt: Date.now() }
     void handleSync()
-  }, [handleSync, online, settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId])
+  }, [focusSequence, handleSync, online, settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId])
 
   useEffect(() => {
     const ids = recommendations.map((item) => item.id)
@@ -211,8 +245,20 @@ function MagazineApp() {
     selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
   ])
 
-  function handleStatus(item: CatalogItem, status: ItemInteractionStatus) {
+  function handleStatus(item: CatalogItem, status: ItemInteractionStatus): boolean {
+    if (status === 'disliked') {
+      if (!window.confirm(`Dislike and delete “${item.name}” from your lookbook? If synced, its Notion page will also be archived. This cannot be undone.`)) return false
+      void removeCatalogItem(item.id).catch((caught: unknown) => setActionError(displayError(caught)))
+      return true
+    }
     void saveItem({ ...item, status }).catch((caught: unknown) => setActionError(displayError(caught)))
+    return true
+  }
+
+  async function removeCatalogItem(itemId: string) {
+    await deleteCatalogItem(itemId)
+    setSelectedItem((current) => current?.id === itemId ? null : current)
+    setStatusMessage('Item deleted from your lookbook; its synced Notion page was archived if applicable.')
   }
 
   function selectSpread(index: number) {
@@ -389,6 +435,7 @@ function MagazineApp() {
           sameBrandItems={getSameBrandItems(items, selectedItem)}
           onClose={() => setSelectedItem(null)}
           onSave={saveItem}
+          onDelete={removeCatalogItem}
           onInspect={setSelectedItem}
           onBrand={(brandName) => { setSelectedItem(null); selectBrand(brandName) }}
           onAlternatives={(item) => { setSelectedItem(null); setAlternativesItem(item) }}

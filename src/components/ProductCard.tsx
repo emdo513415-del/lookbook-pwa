@@ -7,7 +7,7 @@ import type { CatalogItem, ItemInteractionStatus } from '../types/catalog'
 interface ProductCardProps {
   item: CatalogItem
   gestureMode: boolean
-  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => void
+  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => boolean | void
   onInspect: (item: CatalogItem) => void
 }
 
@@ -54,8 +54,8 @@ export function ProductCard({ item, gestureMode, onStatus, onInspect }: ProductC
       onStatus(item, 'liked')
       setGestureNote('Circled · liked')
     } else if (result === 'dislike') {
-      onStatus(item, 'disliked')
-      setGestureNote('Crossed out · passed')
+      if (onStatus(item, 'disliked') === false) return
+      setGestureNote('Crossed out · deleting')
     }
     if (result !== 'none') window.setTimeout(() => setGestureNote(''), 1500)
   }

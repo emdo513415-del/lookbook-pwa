@@ -7,7 +7,7 @@ import { ProductCard } from './ProductCard'
 interface WeeklyFeedViewProps {
   items: CatalogItem[]
   gestureMode: boolean
-  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => void
+  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => boolean | void
   onInspect: (item: CatalogItem) => void
   onAddLink: () => void
 }

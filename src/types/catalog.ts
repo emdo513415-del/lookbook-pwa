@@ -75,6 +75,7 @@ export interface SettingsRecord {
 export interface NotionLink {
   catalogItemId: string
   notionPageId: string
+  notionDatabaseId?: string
   lastSyncedAt: string
   localUpdatedAt?: string | null
   remoteEditedAt?: string | null

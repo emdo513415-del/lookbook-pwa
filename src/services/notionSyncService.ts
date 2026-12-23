@@ -149,6 +149,7 @@ async function upsertBrandMetadata(items: CatalogItem[]): Promise<void> {
 export async function syncNotion(settings: AppSettings): Promise<{
   pulled: number
   pushed: number
+  removed: number
   databaseId: string
   databaseCreated: boolean
 }> {
@@ -157,6 +158,12 @@ export async function syncNotion(settings: AppSettings): Promise<{
   const syncSettings = { ...settings, notionDatabaseId: database.databaseId }
 
   const remotePages = await fetchDatabasePages(syncSettings)
+  const remotePageIds = new Set(remotePages.map((page) => page.id))
+  const existingLinks = await catalogDb.notionLinks.toArray()
+  const staleLinks = existingLinks.filter((link) =>
+    (link.notionDatabaseId ?? database.databaseId) === database.databaseId &&
+    !remotePageIds.has(link.notionPageId)
+  )
   const pageLinks: NotionLink[] = []
   const pulledItems: CatalogItem[] = []
   const locallyPreferredItems: CatalogItem[] = []
@@ -199,13 +206,26 @@ export async function syncNotion(settings: AppSettings): Promise<{
     pageLinks.push({
       catalogItemId: localId,
       notionPageId: page.id,
+      notionDatabaseId: database.databaseId,
       lastSyncedAt: syncedAt,
       localUpdatedAt: localWins ? localEditedAt || syncedAt : null,
       remoteEditedAt
     })
   }
 
-  await catalogDb.transaction('rw', catalogDb.catalogItems, catalogDb.notionLinks, async () => {
+  await catalogDb.transaction('rw', catalogDb.catalogItems, catalogDb.notionLinks, catalogDb.weeklyFeed, async () => {
+    const removedItemIds = staleLinks.map((link) => link.catalogItemId)
+    if (removedItemIds.length) {
+      await catalogDb.catalogItems.bulkDelete(removedItemIds)
+      await catalogDb.notionLinks.bulkDelete(removedItemIds)
+      const currentFeed = await catalogDb.weeklyFeed.get('main')
+      if (currentFeed) {
+        await catalogDb.weeklyFeed.put({
+          ...currentFeed,
+          itemIds: currentFeed.itemIds.filter((id) => !removedItemIds.includes(id))
+        })
+      }
+    }
     if (pulledItems.length) await catalogDb.catalogItems.bulkPut(pulledItems)
     if (pageLinks.length) await catalogDb.notionLinks.bulkPut(pageLinks)
   })
@@ -215,7 +235,10 @@ export async function syncNotion(settings: AppSettings): Promise<{
   const localItems = await catalogDb.catalogItems.toArray()
   for (const item of localItems) {
     if (pushed > 0) await wait(350)
-    const link = await catalogDb.notionLinks.get(item.id)
+    const storedLink = await catalogDb.notionLinks.get(item.id)
+    const link = storedLink && (storedLink.notionDatabaseId ?? database.databaseId) === database.databaseId
+      ? storedLink
+      : undefined
     const page = link
       ? await notionRequest<{ id: string; last_edited_time?: string }>(syncSettings, `/pages/${encodeURIComponent(link.notionPageId)}`, 'PATCH', {
           properties: catalogItemToNotionProperties(item)
@@ -229,6 +252,7 @@ export async function syncNotion(settings: AppSettings): Promise<{
     await catalogDb.notionLinks.put({
       catalogItemId: item.id,
       notionPageId: page.id,
+      notionDatabaseId: database.databaseId,
       lastSyncedAt: syncedAt,
       localUpdatedAt: null,
       remoteEditedAt: page.last_edited_time ?? syncedAt
@@ -236,5 +260,21 @@ export async function syncNotion(settings: AppSettings): Promise<{
     pushed += 1
   }
 
-  return { pulled: pulledItems.length, pushed, databaseId: database.databaseId, databaseCreated: database.created }
+  return {
+    pulled: pulledItems.length,
+    pushed,
+    removed: staleLinks.length,
+    databaseId: database.databaseId,
+    databaseCreated: database.created
+  }
+}
+
+export async function archiveNotionPage(settings: AppSettings, notionPageId: string): Promise<void> {
+  if (!settings.notionApiKey.trim()) throw new Error('Enter a Notion integration key before deleting this synced item.')
+  await notionRequest<unknown>(
+    settings,
+    `/pages/${encodeURIComponent(notionPageId)}`,
+    'PATCH',
+    { archived: true }
+  )
 }

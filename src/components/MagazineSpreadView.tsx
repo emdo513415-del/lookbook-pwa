@@ -8,7 +8,7 @@ interface MagazineSpreadViewProps {
   items: CatalogItem[]
   recommendations: CatalogItem[]
   gestureMode: boolean
-  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => void
+  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => boolean | void
   onInspect: (item: CatalogItem) => void
   onAddLink: () => void
   onEditArticle: (article: EditorialArticle) => void

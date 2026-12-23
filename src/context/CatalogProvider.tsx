@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type PropsWithChildren } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react'
 import { CatalogContext, type CatalogContextValue } from './catalogContext'
 import { catalogDb, readAppSettings, writeAppSettings } from '../db/catalogDb'
-import { syncNotion } from '../services/notionSyncService'
+import { archiveNotionPage, syncNotion } from '../services/notionSyncService'
 import { createUUID } from '../utils/createUUID'
 import { defaultSettings, type AppSettings, type BrandMeta, type CatalogItem, type EditorialArticle } from '../types/catalog'
 
@@ -18,6 +18,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
   const [error, setError] = useState<string | null>(null)
   const [activeSpreadIndex, setActiveSpreadIndex] = useState(0)
   const [gestureMode, setGestureMode] = useState(false)
+  const notionOperationInProgress = useRef(false)
 
   const refresh = useCallback(async () => {
     try {
@@ -70,6 +71,35 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     await refresh()
   }, [refresh])
 
+  const deleteItem = useCallback(async (itemId: string) => {
+    if (notionOperationInProgress.current) throw new Error('Wait for the current Notion operation to finish, then try again.')
+    notionOperationInProgress.current = true
+    try {
+      const link = await catalogDb.notionLinks.get(itemId)
+      if (link) {
+        if (typeof navigator === 'undefined' || !navigator.onLine) {
+          throw new Error('This item is synced to Notion. Reconnect before deleting it so both copies can be removed.')
+        }
+        await archiveNotionPage(settings, link.notionPageId)
+      }
+
+      await catalogDb.transaction('rw', catalogDb.catalogItems, catalogDb.notionLinks, catalogDb.weeklyFeed, async () => {
+        await catalogDb.catalogItems.delete(itemId)
+        await catalogDb.notionLinks.delete(itemId)
+        const currentFeed = await catalogDb.weeklyFeed.get('main')
+        if (currentFeed?.itemIds.includes(itemId)) {
+          await catalogDb.weeklyFeed.put({
+            ...currentFeed,
+            itemIds: currentFeed.itemIds.filter((id) => id !== itemId)
+          })
+        }
+      })
+      await refresh()
+    } finally {
+      notionOperationInProgress.current = false
+    }
+  }, [refresh, settings])
+
   const saveArticle = useCallback(async (article: EditorialArticle) => {
     await catalogDb.articles.put(article)
     await refresh()
@@ -81,6 +111,8 @@ export function CatalogProvider({ children }: PropsWithChildren) {
   }, [refresh])
 
   const syncWithNotion = useCallback(async () => {
+    if (notionOperationInProgress.current) throw new Error('Wait for the current Notion operation to finish, then try again.')
+    notionOperationInProgress.current = true
     setError(null)
     try {
       const result = await syncNotion(settings)
@@ -93,6 +125,8 @@ export function CatalogProvider({ children }: PropsWithChildren) {
       const message = errorMessage(caught)
       setError(message)
       throw new Error(message)
+    } finally {
+      notionOperationInProgress.current = false
     }
   }, [refresh, saveSettings, settings])
 
@@ -145,6 +179,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     refresh,
     saveSettings,
     saveItem,
+    deleteItem,
     saveArticle,
     markBrandSeen,
     setActiveSpreadIndex,
@@ -156,7 +191,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     removeSampleData
   }), [
     items, brands, articles, settings, loading, error, activeSpreadIndex, gestureMode,
-    refresh, saveSettings, saveItem, saveArticle, markBrandSeen, syncWithNotion,
+    refresh, saveSettings, saveItem, deleteItem, saveArticle, markBrandSeen, syncWithNotion,
     resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   ])
 

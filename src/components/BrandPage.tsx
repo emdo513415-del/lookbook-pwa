@@ -7,7 +7,7 @@ interface BrandPageProps {
   items: CatalogItem[]
   gestureMode: boolean
   onBack: () => void
-  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => void
+  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => boolean | void
   onInspect: (item: CatalogItem) => void
   onAddLink: () => void
 }

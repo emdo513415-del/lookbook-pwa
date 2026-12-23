@@ -8,6 +8,7 @@ interface QuickInspectModalProps {
   sameBrandItems: CatalogItem[]
   onClose: () => void
   onSave: (item: CatalogItem) => Promise<void>
+  onDelete: (itemId: string) => Promise<void>
   onInspect: (item: CatalogItem) => void
   onBrand: (brandName: string) => void
   onAlternatives: (item: CatalogItem) => void
@@ -28,7 +29,7 @@ function limitDescriptionInput(value: string): string {
   return `${words.slice(0, 50).join(' ')}${/\s$/.test(value) ? ' ' : ''}`
 }
 
-export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
+export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDelete, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
   const [name, setName] = useState(item.name)
   const [brand, setBrand] = useState(item.brand)
   const [department, setDepartment] = useState<ProductDepartment>(item.department)
@@ -65,6 +66,10 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onIns
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
+    if (status === 'disliked') {
+      setError('Disliked items are deleted instead of saved. Use “Dislike & delete” to remove this item.')
+      return
+    }
     const parsedPrice = Number(price)
     const parsedImageURL = isHttpURL(imageURL.trim())
     const parsedSourcePrice = sourcePrice.trim() ? Number(sourcePrice) : undefined
@@ -117,10 +122,28 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onIns
     }
   }
 
+  async function deleteItem(disliked = false) {
+    const action = disliked ? 'Dislike and delete' : 'Delete'
+    const confirmed = window.confirm(
+      `${action} “${item.name}” from your lookbook? If synced, its Notion page will also be archived. This cannot be undone.`
+    )
+    if (!confirmed) return
+
+    setSaving(true)
+    setError('')
+    try {
+      await onDelete(item.id)
+      onClose()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The item could not be deleted.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const interactionActions: Array<{ status: ItemInteractionStatus; label: string; icon: typeof Heart }> = [
     { status: 'liked', label: 'Like', icon: Heart },
-    { status: 'shortlisted', label: 'Save', icon: Bookmark },
-    { status: 'disliked', label: 'Dislike', icon: CircleSlash }
+    { status: 'shortlisted', label: 'Save', icon: Bookmark }
   ]
 
   return (
@@ -220,13 +243,24 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onIns
                     <Icon size={14} /> {status === actionStatus ? `${label}d` : label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void deleteItem(true)}
+                  className="inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] text-muted hover:bg-surface disabled:opacity-50"
+                >
+                  <CircleSlash size={14} /> Dislike & delete
+                </button>
               </div>
             </div>
             <button type="button" onClick={() => onAlternatives(item)} className="inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] hover:bg-surface">
               <Sparkles size={14} /> Find alternatives
             </button>
             {error && <p role="alert" className="text-sm">{error}</p>}
-            <button disabled={saving} className="w-full bg-ink px-4 py-3 text-[9px] uppercase tracking-[0.16em] text-paper disabled:opacity-50">{saving ? 'Saving…' : 'Save item changes'}</button>
+            <div className="flex flex-col-reverse gap-3 sm:flex-row">
+              <button type="button" disabled={saving} onClick={() => void deleteItem()} className="border border-line px-4 py-3 text-[9px] uppercase tracking-[0.16em] text-muted hover:bg-surface disabled:opacity-50">Delete item</button>
+              <button disabled={saving} className="flex-1 bg-ink px-4 py-3 text-[9px] uppercase tracking-[0.16em] text-paper disabled:opacity-50">{saving ? 'Saving…' : 'Save item changes'}</button>
+            </div>
           </div>
         </form>
 
