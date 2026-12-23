@@ -1,0 +1,246 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { Bookmark, CircleSlash, ExternalLink, Heart, Sparkles, X } from 'lucide-react'
+import { departments, ProductDepartment, type CatalogItem, type ItemInteractionStatus } from '../types/catalog'
+import { formatCurrency } from '../services/exchangeRateService'
+
+interface QuickInspectModalProps {
+  item: CatalogItem
+  sameBrandItems: CatalogItem[]
+  onClose: () => void
+  onSave: (item: CatalogItem) => Promise<void>
+  onInspect: (item: CatalogItem) => void
+  onBrand: (brandName: string) => void
+  onAlternatives: (item: CatalogItem) => void
+}
+
+function isHttpURL(value: string): URL | null {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
+
+function limitDescriptionInput(value: string): string {
+  const words = value.trim().split(/\s+/)
+  if (words.length <= 50) return value
+  return `${words.slice(0, 50).join(' ')}${/\s$/.test(value) ? ' ' : ''}`
+}
+
+export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
+  const [name, setName] = useState(item.name)
+  const [brand, setBrand] = useState(item.brand)
+  const [department, setDepartment] = useState<ProductDepartment>(item.department)
+  const [imageURL, setImageURL] = useState(item.imageURL)
+  const [price, setPrice] = useState(item.price === null ? '' : String(item.price))
+  const [sourcePrice, setSourcePrice] = useState(item.sourcePrice === undefined ? '' : String(item.sourcePrice))
+  const [sourceCurrency, setSourceCurrency] = useState(item.sourceCurrency ?? '')
+  const [tags, setTags] = useState(item.tags.join(', '))
+  const [description, setDescription] = useState(item.description ?? '')
+  const [notes, setNotes] = useState(item.notesAndSpecs)
+  const [url, setURL] = useState(item.url)
+  const [addedDate, setAddedDate] = useState(item.addedDate.slice(0, 10))
+  const [status, setStatus] = useState<ItemInteractionStatus>(item.status)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setName(item.name)
+    setBrand(item.brand)
+    setDepartment(item.department)
+    setImageURL(item.imageURL)
+    setPrice(item.price === null ? '' : String(item.price))
+    setSourcePrice(item.sourcePrice === undefined ? '' : String(item.sourcePrice))
+    setSourceCurrency(item.sourceCurrency ?? '')
+    setTags(item.tags.join(', '))
+    setDescription(item.description ?? '')
+    setNotes(item.notesAndSpecs)
+    setURL(item.url)
+    setAddedDate(item.addedDate.slice(0, 10))
+    setStatus(item.status)
+    setError('')
+  }, [item])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    const parsedPrice = Number(price)
+    const parsedImageURL = isHttpURL(imageURL.trim())
+    const parsedSourcePrice = sourcePrice.trim() ? Number(sourcePrice) : undefined
+    const parsedURL = isHttpURL(url.trim())
+    if (!name.trim() || !brand.trim() || !addedDate) {
+      setError('Enter an item name, brand, and added date.')
+      return
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError('Enter the current item price in USD.')
+      return
+    }
+    if (!parsedImageURL || !parsedURL) {
+      setError('Enter valid http or https links for the image and source page.')
+      return
+    }
+    if ((sourcePrice.trim() || sourceCurrency.trim()) && (parsedSourcePrice === undefined || !Number.isFinite(parsedSourcePrice) || parsedSourcePrice < 0 || !/^[A-Z]{3}$/.test(sourceCurrency))) {
+      setError('Enter a non-negative listed price and a three-letter currency code, or clear both fields.')
+      return
+    }
+
+    setSaving(true)
+    try {
+      const sourceUnchanged = parsedSourcePrice === item.sourcePrice && sourceCurrency === item.sourceCurrency
+      await onSave({
+        ...item,
+        name: name.trim(),
+        brand: brand.trim(),
+        department,
+        imageURL: parsedImageURL.toString(),
+        price: parsedPrice,
+        ...(parsedSourcePrice !== undefined && sourceCurrency ? {
+          sourcePrice: parsedSourcePrice,
+          sourceCurrency,
+          exchangeRate: sourceUnchanged ? item.exchangeRate : undefined,
+          exchangeRateDate: sourceUnchanged ? item.exchangeRateDate : undefined
+        } : { sourcePrice: undefined, sourceCurrency: undefined, exchangeRate: undefined, exchangeRateDate: undefined }),
+        tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+        description: description.trim().split(/\s+/).slice(0, 50).join(' '),
+        notesAndSpecs: notes.trim(),
+        url: parsedURL.toString(),
+        addedDate: `${addedDate}T00:00:00.000Z`,
+        status
+      })
+      onClose()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save your changes.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const interactionActions: Array<{ status: ItemInteractionStatus; label: string; icon: typeof Heart }> = [
+    { status: 'liked', label: 'Like', icon: Heart },
+    { status: 'shortlisted', label: 'Save', icon: Bookmark },
+    { status: 'disliked', label: 'Dislike', icon: CircleSlash }
+  ]
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-ink/25 sm:items-center sm:p-5" role="dialog" aria-modal="true" aria-labelledby="inspect-title">
+      <section className="max-h-[94vh] w-full max-w-4xl overflow-y-auto border border-line bg-paper p-5 safe-area-bottom sm:p-8">
+        <div className="mb-6 flex items-start justify-between gap-5">
+          <div>
+            <button type="button" onClick={() => onBrand(brand)} className="mb-2 text-[9px] uppercase tracking-[0.17em] text-muted hover:text-ink">{brand}</button>
+            <h2 id="inspect-title" className="font-editorial text-4xl leading-none sm:text-5xl">Item details</h2>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close item details" className="rounded-full p-2 hover:bg-surface"><X size={19} /></button>
+        </div>
+
+        <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
+          <div className="space-y-4">
+            {imageURL
+              ? <img src={imageURL} alt={name} className="aspect-square w-full bg-surface object-cover" />
+              : <div className="flex aspect-square items-center justify-center bg-surface font-editorial text-2xl">Add an image URL</div>}
+            <div>
+              <label htmlFor="item-image-url" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Image URL · required</label>
+              <input id="item-image-url" type="url" required value={imageURL} onChange={(event) => setImageURL(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+            </div>
+            <div>
+              <label htmlFor="item-source-url" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Source URL</label>
+              <input id="item-source-url" type="url" required value={url} onChange={(event) => setURL(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+              {url && <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-2 text-[9px] uppercase tracking-[0.14em] underline underline-offset-4">Visit source <ExternalLink size={13} /></a>}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label htmlFor="item-name" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Item name</label>
+              <input id="item-name" required value={name} onChange={(event) => setName(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="item-brand" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Brand</label>
+                <input id="item-brand" required value={brand} onChange={(event) => setBrand(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="item-department" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Department</label>
+                <select id="item-department" value={department} onChange={(event) => setDepartment(event.target.value as ProductDepartment)} className="w-full border border-line bg-paper px-3 py-3 text-sm">
+                  {departments.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="item-added-date" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Added date</label>
+              <input id="item-added-date" type="date" required value={addedDate} onChange={(event) => setAddedDate(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="item-price-usd" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Current price · USD</label>
+                <input id="item-price-usd" type="number" required min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+              </div>
+              <div className="grid grid-cols-[1fr_5rem] gap-2">
+                <div>
+                  <label htmlFor="item-source-price" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Listed price · optional</label>
+                  <input id="item-source-price" type="number" min="0" step="0.01" value={sourcePrice} onChange={(event) => setSourcePrice(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor="item-source-currency" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Currency</label>
+                  <input id="item-source-currency" maxLength={3} value={sourceCurrency} onChange={(event) => setSourceCurrency(event.target.value.toUpperCase())} placeholder="EUR" className="w-full border border-line bg-paper px-3 py-3 text-sm uppercase" />
+                </div>
+              </div>
+            </div>
+            {sourcePrice && sourceCurrency && (
+              <p className="text-[10px] leading-5 text-muted">
+                {formatCurrency(Number(sourcePrice), sourceCurrency)} listed · {price ? `${formatCurrency(Number(price), 'USD')} USD` : 'USD conversion not entered'}
+                {Number(sourcePrice) === item.sourcePrice && sourceCurrency === item.sourceCurrency && item.exchangeRate !== undefined && item.exchangeRateDate && ` · rate ${item.exchangeRate.toFixed(4)} on ${item.exchangeRateDate}`}
+              </p>
+            )}
+            <div>
+              <label htmlFor="item-tags" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Tags · comma separated</label>
+              <input id="item-tags" value={tags} onChange={(event) => setTags(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+            </div>
+            <div>
+              <label htmlFor="item-description" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Description · 50 words max</label>
+              <textarea id="item-description" rows={3} value={description} onChange={(event) => setDescription(limitDescriptionInput(event.target.value))} className="w-full border border-line bg-paper px-3 py-3 text-sm leading-6" />
+              <p className="mt-1 text-right text-[9px] text-muted">{description.trim() ? description.trim().split(/\s+/).length : 0} / 50 words</p>
+            </div>
+            <div>
+              <label htmlFor="item-notes" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Notes & specs</label>
+              <textarea id="item-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className="w-full resize-y border border-line bg-paper p-3 text-sm leading-6" />
+            </div>
+            <div>
+              <p className="mb-2 text-[9px] uppercase tracking-[0.14em] text-muted">Your response</p>
+              <div className="flex flex-wrap gap-2">
+                {interactionActions.map(({ status: actionStatus, label, icon: Icon }) => (
+                  <button
+                    key={actionStatus}
+                    type="button"
+                    aria-pressed={status === actionStatus}
+                    onClick={() => setStatus((current) => current === actionStatus ? 'neutral' : actionStatus)}
+                    className={`inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] hover:bg-surface ${status === actionStatus ? 'bg-surface' : ''}`}
+                  >
+                    <Icon size={14} /> {status === actionStatus ? `${label}d` : label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button type="button" onClick={() => onAlternatives(item)} className="inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] hover:bg-surface">
+              <Sparkles size={14} /> Find alternatives
+            </button>
+            {error && <p role="alert" className="text-sm">{error}</p>}
+            <button disabled={saving} className="w-full bg-ink px-4 py-3 text-[9px] uppercase tracking-[0.16em] text-paper disabled:opacity-50">{saving ? 'Saving…' : 'Save item changes'}</button>
+          </div>
+        </form>
+
+        {sameBrandItems.length > 0 && (
+          <div className="mt-7 border-t border-line pt-5">
+            <h3 className="font-editorial text-2xl">More from {brand}</h3>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {sameBrandItems.map((candidate) => (
+                <button type="button" key={candidate.id} onClick={() => onInspect(candidate)} className="border border-line px-3 py-2 text-xs hover:bg-surface">{candidate.name}</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}

@@ -1,0 +1,364 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import { AddLinkModal } from './components/AddLinkModal'
+import { AlternativesModal } from './components/AlternativesModal'
+import { AssistantDrawer } from './components/AssistantDrawer'
+import { BrandPage } from './components/BrandPage'
+import { MagazineSpreadView } from './components/MagazineSpreadView'
+import { MagazineToolbar } from './components/MagazineToolbar'
+import { QuickInspectModal } from './components/QuickInspectModal'
+import { SettingsModal } from './components/SettingsModal'
+import { TableOfContentsDrawer, type SpreadEntry } from './components/TableOfContentsDrawer'
+import { CatalogProvider } from './context/CatalogProvider'
+import { useCatalog } from './context/useCatalog'
+import { editorialSpreads } from './data/editorialSpreads'
+import { getRecommendations, getSameBrandItems } from './services/aiService'
+import type { CatalogItem, EditorialArticle, ItemInteractionStatus } from './types/catalog'
+
+interface SharedLink {
+  url: string
+  title: string
+  text: string
+}
+
+function readSharedLink(): SharedLink {
+  const params = new URLSearchParams(window.location.search)
+  const text = params.get('text') ?? ''
+  const sharedURL = text.match(/https?:\/\/[^\s<>"']+/)?.[0]?.replace(/[),.!?;:\]]+$/, '')
+  const url = params.get('url') ?? sharedURL ?? ''
+  const sharedText = text.replace(url, '').replace(/[),.!?;:]\s*$/, '').trim()
+  const title = params.get('title')?.trim() || sharedText
+  if (params.has('url') || params.has('text') || params.has('title')) {
+    window.history.replaceState({}, '', import.meta.env.BASE_URL)
+  }
+  return { url, title, text: sharedText }
+}
+
+const initialSharedLink = typeof window === 'undefined' ? { url: '', title: '', text: '' } : readSharedLink()
+
+function displayError(error: unknown): string {
+  return error instanceof Error ? error.message : 'The requested change could not be saved.'
+}
+
+function MagazineApp() {
+  const {
+    items, brands, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
+    saveSettings, saveItem, saveArticle, markBrandSeen, setActiveSpreadIndex, setGestureMode,
+    syncWithNotion, resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
+  } = useCatalog()
+
+  const [sharedLink] = useState(initialSharedLink)
+  const [contentsOpen, setContentsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [addLinkOpen, setAddLinkOpen] = useState(Boolean(sharedLink.url || sharedLink.title || sharedLink.text))
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null)
+  const [editingArticle, setEditingArticle] = useState<EditorialArticle | null>(null)
+  const [alternativesItem, setAlternativesItem] = useState<CatalogItem | null>(null)
+  const [activeBrand, setActiveBrand] = useState<string | null>(null)
+  const [actionError, setActionError] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  const [sampleDataPresent, setSampleDataPresent] = useState(false)
+  const [online, setOnline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine)
+  const lastRecommendationKey = useRef('')
+
+  const entries = useMemo<SpreadEntry[]>(() => [
+    ...editorialSpreads,
+    ...articles.map((article): SpreadEntry => ({
+      id: `article-${article.id}`,
+      department: article.department,
+      title: article.title,
+      eyebrow: `${article.department} · The journal`,
+      introduction: `A journal note from the ${article.department} desk.`,
+      pullQuote: article.keySummary,
+      article
+    }))
+  ], [articles])
+
+  const selectedSpreadIndex = Math.min(activeSpreadIndex, Math.max(entries.length - 1, 0))
+  const activeEntry: SpreadEntry = entries[selectedSpreadIndex] ?? { ...editorialSpreads[0], article: undefined }
+  const activeArticle = activeEntry.article
+  const spreadItems = useMemo(
+    () => items.filter((item) => item.department === activeEntry.department),
+    [items, activeEntry.department]
+  )
+  const recommendations = useMemo(
+    () => getRecommendations(items, spreadItems.map((item) => item.id)).slice(0, 3),
+    [items, spreadItems]
+  )
+  const prioritizedBrands = useMemo(
+    () => [...brands].sort((a, b) => {
+      if (!a.lastSeenAt && b.lastSeenAt) return -1
+      if (a.lastSeenAt && !b.lastSeenAt) return 1
+      return (a.lastSeenAt ?? '').localeCompare(b.lastSeenAt ?? '') || a.brandName.localeCompare(b.brandName)
+    }),
+    [brands]
+  )
+  const currentBrand = activeBrand ? prioritizedBrands.find((brand) => brand.brandName === activeBrand) : undefined
+  const brandItems = activeBrand ? items.filter((item) => item.brand === activeBrand) : []
+
+  useEffect(() => {
+    if (!loading && !settings.onboardingComplete && !addLinkOpen) setSettingsOpen(true)
+  }, [addLinkOpen, loading, settings.onboardingComplete])
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    if (!items.length && !articles.length) {
+      setSampleDataPresent(false)
+      return
+    }
+
+    let active = true
+    void import('./data/SampleDataSeeder')
+      .then(({ hasSampleDataRecords }) => {
+        if (active) setSampleDataPresent(hasSampleDataRecords(items, articles))
+      })
+      .catch((caught: unknown) => {
+        if (active) setActionError(displayError(caught))
+      })
+    return () => { active = false }
+  }, [articles, items])
+
+  useEffect(() => {
+    if (!activeBrand) return
+    void markBrandSeen(activeBrand).catch((caught: unknown) => setActionError(displayError(caught)))
+  }, [activeBrand, markBrandSeen])
+
+  useEffect(() => {
+    const handleOnline = () => setOnline(navigator.onLine)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOnline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOnline)
+    }
+  }, [])
+
+  useEffect(() => {
+    const ids = recommendations.map((item) => item.id)
+    const key = `${activeEntry.id}:${ids.join(',')}`
+    if (!ids.length || lastRecommendationKey.current === key) return
+    lastRecommendationKey.current = key
+    void recordRecommendations(ids).catch((caught: unknown) => setActionError(displayError(caught)))
+  }, [activeEntry.id, recommendations, recordRecommendations])
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return
+      if (contentsOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand) return
+      if (event.key === 'ArrowLeft' && selectedSpreadIndex > 0) {
+        event.preventDefault()
+        setActiveSpreadIndex(selectedSpreadIndex - 1)
+      } else if (event.key === 'ArrowRight' && selectedSpreadIndex < entries.length - 1) {
+        event.preventDefault()
+        setActiveSpreadIndex(selectedSpreadIndex + 1)
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [
+    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, entries.length,
+    selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
+  ])
+
+  async function handleSync() {
+    if (!online) {
+      setActionError('Notion sync is unavailable while offline. Your local catalog remains available.')
+      return
+    }
+    setSyncing(true)
+    setActionError('')
+    setStatusMessage('')
+    try {
+      const result = await syncWithNotion()
+      setStatusMessage(`Notion sync complete · ${result.pulled} pulled · ${result.pushed} pushed`)
+    } catch (caught) {
+      setActionError(displayError(caught))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  function handleStatus(item: CatalogItem, status: ItemInteractionStatus) {
+    void saveItem({ ...item, status }).catch((caught: unknown) => setActionError(displayError(caught)))
+  }
+
+  function selectSpread(index: number) {
+    setActiveBrand(null)
+    setActiveSpreadIndex(index)
+    setContentsOpen(false)
+  }
+
+  function selectBrand(brandName: string) {
+    setContentsOpen(false)
+    setActiveBrand(brandName)
+  }
+
+  function saveImportedArticle(article: EditorialArticle) {
+    return saveArticle(article)
+  }
+
+  function editArticle(article: EditorialArticle) {
+    setEditingArticle(article)
+    setAddLinkOpen(true)
+  }
+
+  function closeAddLink() {
+    setAddLinkOpen(false)
+    setEditingArticle(null)
+  }
+
+  function handleRemoveSampleData() {
+    if (!window.confirm('Remove the development sample products and articles? Other catalog data will be kept. Synced Notion copies will not be deleted.')) return
+    setActionError('')
+    setStatusMessage('')
+    void removeSampleData()
+      .then(() => setStatusMessage('Development sample catalog removed from this device.'))
+      .catch((caught: unknown) => setActionError(displayError(caught)))
+  }
+
+  if (loading) {
+    return <div className="flex min-h-screen items-center justify-center bg-paper font-editorial text-3xl">Opening your issue…</div>
+  }
+
+  return (
+    <div className="min-h-screen bg-paper text-ink">
+      <MagazineToolbar
+        issueMarker={activeBrand
+          ? `Issue 01 · Brand index · ${activeBrand}`
+          : `Issue 01 · Spread ${String(selectedSpreadIndex + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')} · ${activeEntry.department}`}
+        canGoBack={!activeBrand && selectedSpreadIndex > 0}
+        canGoForward={!activeBrand && selectedSpreadIndex < entries.length - 1}
+        gestureMode={gestureMode}
+        online={online}
+        syncing={syncing}
+        onPrevious={() => setActiveSpreadIndex(Math.max(0, selectedSpreadIndex - 1))}
+        onNext={() => setActiveSpreadIndex(Math.min(entries.length - 1, selectedSpreadIndex + 1))}
+        onContents={() => setContentsOpen(true)}
+        onAddLink={() => setAddLinkOpen(true)}
+        onAssistant={() => { setActiveBrand(null); setAssistantOpen(true) }}
+        onToggleGesture={() => setGestureMode(!gestureMode)}
+        onSettings={() => setSettingsOpen(true)}
+        onSync={() => void handleSync()}
+      />
+
+      {(error || actionError || statusMessage) && (
+        <div className={`mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-5 py-3 text-xs sm:px-8 lg:px-14 ${error || actionError ? 'bg-surface' : 'bg-surface/50'}`} role={error || actionError ? 'alert' : 'status'}>
+          <span>{actionError || error || statusMessage}</span>
+          <button onClick={() => { setActionError(''); setStatusMessage(''); clearError() }} aria-label="Dismiss message" className="shrink-0 rounded-full p-1 hover:bg-paper"><X size={15} /></button>
+        </div>
+      )}
+
+      {activeBrand && currentBrand ? (
+        <BrandPage
+          brand={currentBrand}
+          items={brandItems}
+          gestureMode={gestureMode}
+          onBack={() => setActiveBrand(null)}
+          onStatus={handleStatus}
+          onInspect={setSelectedItem}
+          onAddLink={() => setAddLinkOpen(true)}
+        />
+      ) : (
+        <MagazineSpreadView
+          spread={activeEntry}
+          article={activeArticle}
+          items={spreadItems}
+          recommendations={recommendations}
+          gestureMode={gestureMode}
+          onStatus={handleStatus}
+          onInspect={setSelectedItem}
+          onAddLink={() => setAddLinkOpen(true)}
+          onEditArticle={editArticle}
+        />
+      )}
+
+      {import.meta.env.DEV && (
+        <div className="mx-auto flex max-w-[1500px] flex-wrap justify-center gap-3 px-5 pb-8 sm:px-8 lg:px-14">
+          {!activeBrand && items.length === 0 && (
+            <button onClick={() => void seedSampleData().catch((caught: unknown) => setActionError(displayError(caught)))} className="border border-line px-4 py-3 text-[9px] uppercase tracking-[0.14em] hover:bg-surface">Load development sample catalog</button>
+          )}
+          {sampleDataPresent && (
+            <button onClick={handleRemoveSampleData} className="border border-line px-4 py-3 text-[9px] uppercase tracking-[0.14em] text-muted hover:bg-surface">Remove sample catalog preview</button>
+          )}
+        </div>
+      )}
+
+      <footer className="border-t border-line px-5 py-5 text-center text-[9px] uppercase tracking-[0.14em] text-muted sm:px-8">
+        A personal index of things worth keeping <span className="mx-2">·</span> Catalog stored on this device
+      </footer>
+
+      <TableOfContentsDrawer
+        open={contentsOpen}
+        entries={entries}
+        brands={prioritizedBrands}
+        activeEntryId={activeEntry.id}
+        onClose={() => setContentsOpen(false)}
+        onSelectSpread={selectSpread}
+        onSelectBrand={selectBrand}
+      />
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          onboarding={!settings.onboardingComplete}
+          onSave={saveSettings}
+          onClose={() => setSettingsOpen(false)}
+          onResetHistory={resetRecommendationHistory}
+        />
+      )}
+      {addLinkOpen && (
+        <AddLinkModal
+          key={editingArticle?.id ?? 'new-entry'}
+          settings={settings}
+          initialUrl={editingArticle ? undefined : sharedLink.url}
+          initialTitle={editingArticle ? undefined : sharedLink.title}
+          initialText={editingArticle ? undefined : sharedLink.text}
+          existingArticle={editingArticle ?? undefined}
+          onClose={closeAddLink}
+          onSaveItem={saveItem}
+          onSaveArticle={saveImportedArticle}
+        />
+      )}
+      {assistantOpen && (
+        <AssistantDrawer
+          spread={activeEntry}
+          items={spreadItems}
+          article={activeArticle}
+          settings={settings}
+          onClose={() => setAssistantOpen(false)}
+        />
+      )}
+      {selectedItem && (
+        <QuickInspectModal
+          item={selectedItem}
+          sameBrandItems={getSameBrandItems(items, selectedItem)}
+          onClose={() => setSelectedItem(null)}
+          onSave={saveItem}
+          onInspect={setSelectedItem}
+          onBrand={(brandName) => { setSelectedItem(null); selectBrand(brandName) }}
+          onAlternatives={(item) => { setSelectedItem(null); setAlternativesItem(item) }}
+        />
+      )}
+      {alternativesItem && (
+        <AlternativesModal
+          item={alternativesItem}
+          items={items}
+          settings={settings}
+          onClose={() => setAlternativesItem(null)}
+          onInspect={(item) => { setAlternativesItem(null); setSelectedItem(item) }}
+        />
+      )}
+      {syncing && <div className="sr-only" role="status">Synchronizing catalog with Notion</div>}
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <CatalogProvider>
+      <MagazineApp />
+    </CatalogProvider>
+  )
+}

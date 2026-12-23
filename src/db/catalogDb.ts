@@ -1,0 +1,43 @@
+import Dexie, { type EntityTable } from 'dexie'
+import type {
+  AppSettings,
+  BrandMeta,
+  CatalogItem,
+  EditorialArticle,
+  NotionLink,
+  RecommendationHistory,
+  SettingsRecord
+} from '../types/catalog'
+import { defaultSettings } from '../types/catalog'
+
+class LookbookDatabase extends Dexie {
+  catalogItems!: EntityTable<CatalogItem, 'id'>
+  brandMeta!: EntityTable<BrandMeta, 'brandName'>
+  articles!: EntityTable<EditorialArticle, 'id'>
+  settings!: EntityTable<SettingsRecord, 'key'>
+  notionLinks!: EntityTable<NotionLink, 'catalogItemId'>
+  recommendationHistory!: EntityTable<RecommendationHistory, 'id'>
+
+  constructor() {
+    super('forme-lookbook')
+    this.version(2).stores({
+      catalogItems: 'id, department, brand, status, addedDate, url, *tags',
+      brandMeta: 'brandName, lastSeenAt',
+      articles: 'id, department, addedDate',
+      settings: 'key',
+      notionLinks: 'catalogItemId, notionPageId',
+      recommendationHistory: 'id, createdAt'
+    })
+  }
+}
+
+export const catalogDb = new LookbookDatabase()
+
+export async function readAppSettings(): Promise<AppSettings> {
+  const record = await catalogDb.settings.get('app')
+  return record ? { ...defaultSettings, ...record.value } : { ...defaultSettings }
+}
+
+export async function writeAppSettings(value: AppSettings): Promise<void> {
+  await catalogDb.settings.put({ key: 'app', value })
+}

@@ -1,0 +1,107 @@
+export enum ProductDepartment {
+  Wardrobe = 'Wardrobe',
+  HomeAndLiving = 'Home & Living',
+  Kitchen = 'Kitchen',
+  HobbyAndCrafts = 'Hobby & Crafts',
+  CosmeticsAndHygiene = 'Cosmetics & Hygiene',
+  EDC = 'EDC',
+  ArtAndMedia = 'Art & Media'
+}
+
+export type ItemInteractionStatus = 'neutral' | 'liked' | 'disliked' | 'shortlisted'
+
+export interface CatalogItem {
+  id: string
+  name: string
+  brand: string
+  department: ProductDepartment
+  imageURL: string
+  price: number | null
+  description?: string
+  sourcePrice?: number
+  sourceCurrency?: string
+  exchangeRate?: number
+  exchangeRateDate?: string
+  tags: string[]
+  status: ItemInteractionStatus
+  addedDate: string
+  notesAndSpecs: string
+  url: string
+}
+
+export interface BrandMeta {
+  brandName: string
+  lastSeenAt: string | null
+}
+
+export interface EditorialArticle {
+  id: string
+  title: string
+  department: ProductDepartment
+  author: string
+  sourceURL: string
+  body: string
+  keySummary: string
+  addedDate: string
+}
+
+export interface MagazineSpread {
+  id: string
+  department: ProductDepartment
+  title: string
+  eyebrow: string
+  introduction: string
+  pullQuote: string
+}
+
+export interface AppSettings {
+  onboardingComplete: boolean
+  notionApiKey: string
+  notionDatabaseId: string
+  aiEndpoint: string
+  aiApiKey: string
+  aiModel: string
+}
+
+export interface SettingsRecord {
+  key: 'app'
+  value: AppSettings
+}
+
+export interface NotionLink {
+  catalogItemId: string
+  notionPageId: string
+  lastSyncedAt: string
+  localUpdatedAt?: string | null
+  remoteEditedAt?: string | null
+}
+
+export interface RecommendationHistory {
+  id: string
+  itemIds: string[]
+  createdAt: string
+}
+
+export enum NotionPropertyKey {
+  Name = 'Name',
+  Brand = 'Brand',
+  Department = 'Department',
+  ImageURL = 'Image URL',
+  Price = 'Price',
+  Tags = 'Tags',
+  Status = 'Status',
+  AddedDate = 'Added Date',
+  NotesAndSpecs = 'Notes/Specs',
+  URL = 'URL'
+}
+
+export const departments = Object.values(ProductDepartment)
+
+export const defaultSettings: AppSettings = {
+  onboardingComplete: false,
+  notionApiKey: '',
+  notionDatabaseId: '',
+  aiEndpoint: '',
+  aiApiKey: '',
+  aiModel: ''
+}
