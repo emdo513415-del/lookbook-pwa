@@ -35,13 +35,19 @@ function notesForNotion(item: CatalogItem): string {
     sourcePrice: item.sourcePrice,
     sourceCurrency: item.sourceCurrency,
     exchangeRate: item.exchangeRate,
-    exchangeRateDate: item.exchangeRateDate
+    exchangeRateDate: item.exchangeRateDate,
+    featuredCount: item.featuredCount,
+    lastFeaturedAt: item.lastFeaturedAt,
+    nextFeaturedAt: item.nextFeaturedAt
   }
   if (Object.values(metadata).every((value) => value === undefined)) return notes
   return `${notes}${notes ? '\n' : ''}[FORME_META_V1:${JSON.stringify(metadata)}]`
 }
 
-function notesFromNotion(value: string): Pick<CatalogItem, 'notesAndSpecs' | 'description' | 'sourcePrice' | 'sourceCurrency' | 'exchangeRate' | 'exchangeRateDate'> {
+function notesFromNotion(value: string): Pick<CatalogItem,
+  'notesAndSpecs' | 'description' | 'sourcePrice' | 'sourceCurrency' | 'exchangeRate' | 'exchangeRateDate' |
+  'featuredCount' | 'lastFeaturedAt' | 'nextFeaturedAt'
+> {
   const match = value.match(/\n?\[FORME_(?:META|PRICE)_V1:(\{[^\n]*\})\]$/)
   if (!match || match.index === undefined) return { notesAndSpecs: value }
   try {
@@ -54,7 +60,10 @@ function notesFromNotion(value: string): Pick<CatalogItem, 'notesAndSpecs' | 'de
       ...(typeof record.sourcePrice === 'number' && record.sourcePrice >= 0 ? { sourcePrice: record.sourcePrice } : {}),
       ...(typeof record.sourceCurrency === 'string' && /^[A-Z]{3}$/.test(record.sourceCurrency) ? { sourceCurrency: record.sourceCurrency } : {}),
       ...(typeof record.exchangeRate === 'number' ? { exchangeRate: record.exchangeRate } : {}),
-      ...(typeof record.exchangeRateDate === 'string' ? { exchangeRateDate: record.exchangeRateDate } : {})
+      ...(typeof record.exchangeRateDate === 'string' ? { exchangeRateDate: record.exchangeRateDate } : {}),
+      ...(typeof record.featuredCount === 'number' && Number.isInteger(record.featuredCount) && record.featuredCount >= 0 ? { featuredCount: record.featuredCount } : {}),
+      ...(typeof record.lastFeaturedAt === 'string' && Number.isFinite(Date.parse(record.lastFeaturedAt)) ? { lastFeaturedAt: record.lastFeaturedAt } : {}),
+      ...(typeof record.nextFeaturedAt === 'string' && Number.isFinite(Date.parse(record.nextFeaturedAt)) ? { nextFeaturedAt: record.nextFeaturedAt } : {})
     }
   } catch {
     return { notesAndSpecs: value }

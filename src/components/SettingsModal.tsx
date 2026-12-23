@@ -83,7 +83,12 @@ export function SettingsModal({ settings, onboarding = false, onSave, onClose, o
               <label htmlFor="notion-database" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Database ID</label>
               <input id="notion-database" value={form.notionDatabaseId} onChange={(event) => setField('notionDatabaseId', event.target.value)} placeholder="32-character database ID" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
             </div>
-            <p className="text-[10px] leading-5 text-muted">The connected Notion database needs the exact properties: Name, Brand, Department, Image URL, Price, Tags, Status, Added Date, Notes/Specs, and URL.</p>
+            <div>
+              <label htmlFor="notion-parent-page" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Parent page ID · for automatic setup</label>
+              <input id="notion-parent-page" value={form.notionParentPageId} onChange={(event) => setField('notionParentPageId', event.target.value)} placeholder="Notion page ID or URL" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+            </div>
+            <p className="text-[10px] leading-5 text-muted">If the database ID is blank, the first sync looks for a “FORME Lookbook” database under this parent page and creates it with the required schema if needed. Share the parent page with your integration first. Automatic sync runs when the app opens or reconnects online.</p>
+            <p className="text-[10px] leading-5 text-muted">A manually connected database needs these exact properties: Name, Brand, Department, Image URL, Price, Tags, Status, Added Date, Notes/Specs, and URL.</p>
             <p className="text-[10px] leading-5 text-muted">If direct browser requests are blocked by CORS, set <code className="bg-surface px-1">VITE_NOTION_PROXY_URL</code> to a trusted HTTPS proxy endpoint. The app forwards the integration key only over the request Authorization header.</p>
           </fieldset>
 

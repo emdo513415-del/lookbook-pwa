@@ -1,10 +1,11 @@
 import { catalogDb } from '../db/catalogDb'
 import { createUUID } from '../utils/createUUID'
 import { catalogItemToNotionProperties, notionPageToCatalogItem, type NotionPage } from './notionMapper'
-import type { AppSettings, BrandMeta, CatalogItem, NotionLink } from '../types/catalog'
+import { departments, NotionPropertyKey, type AppSettings, type BrandMeta, type CatalogItem, type NotionLink } from '../types/catalog'
 
 const notionVersion = '2022-06-28'
 const directApiRoot = 'https://api.notion.com/v1'
+const defaultDatabaseName = 'FORME Lookbook'
 
 function wait(milliseconds: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds))
@@ -75,6 +76,67 @@ async function fetchDatabasePages(settings: AppSettings): Promise<NotionPage[]> 
   return pages
 }
 
+function normalizeNotionId(value: string, label: string): string {
+  const match = value.trim().match(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/i)
+  if (!match) throw new Error(`Enter a valid Notion ${label} or URL.`)
+  return match[0].replaceAll('-', '')
+}
+
+interface NotionDatabaseSummary {
+  id: string
+  title?: Array<{ plain_text?: string; text?: { content?: string } }>
+  parent?: { type?: string; page_id?: string }
+}
+
+async function findOrCreateDatabase(settings: AppSettings): Promise<{ databaseId: string; created: boolean }> {
+  if (settings.notionDatabaseId.trim()) {
+    return { databaseId: normalizeNotionId(settings.notionDatabaseId, 'database ID'), created: false }
+  }
+  if (!settings.notionParentPageId.trim()) {
+    throw new Error('Add a Notion parent page ID to let FORME find or create its database automatically.')
+  }
+
+  const parentPageId = normalizeNotionId(settings.notionParentPageId, 'parent page ID')
+  let cursor: string | undefined
+  do {
+    const search = await notionRequest<{
+      results: NotionDatabaseSummary[]
+      has_more: boolean
+      next_cursor: string | null
+    }>(settings, '/search', 'POST', {
+      query: defaultDatabaseName,
+      filter: { property: 'object', value: 'database' },
+      page_size: 100,
+      ...(cursor ? { start_cursor: cursor } : {})
+    })
+    const existing = search.results.find((database) => {
+      const title = database.title?.map((part) => part.plain_text ?? part.text?.content ?? '').join('').trim()
+      return title === defaultDatabaseName && database.parent?.page_id?.replaceAll('-', '').toLowerCase() === parentPageId.toLowerCase()
+    })
+    if (existing) return { databaseId: normalizeNotionId(existing.id, 'database ID'), created: false }
+    cursor = search.has_more ? search.next_cursor ?? undefined : undefined
+  } while (cursor)
+
+  const properties = {
+    [NotionPropertyKey.Name]: { title: {} },
+    [NotionPropertyKey.Brand]: { rich_text: {} },
+    [NotionPropertyKey.Department]: { select: { options: departments.map((name) => ({ name })) } },
+    [NotionPropertyKey.ImageURL]: { url: {} },
+    [NotionPropertyKey.Price]: { number: { format: 'dollar' } },
+    [NotionPropertyKey.Tags]: { multi_select: { options: [] } },
+    [NotionPropertyKey.Status]: { select: { options: ['neutral', 'liked', 'disliked', 'shortlisted'].map((name) => ({ name })) } },
+    [NotionPropertyKey.AddedDate]: { date: {} },
+    [NotionPropertyKey.NotesAndSpecs]: { rich_text: {} },
+    [NotionPropertyKey.URL]: { url: {} }
+  }
+  const created = await notionRequest<{ id: string }>(settings, '/databases', 'POST', {
+    parent: { type: 'page_id', page_id: parentPageId },
+    title: [{ type: 'text', text: { content: defaultDatabaseName } }],
+    properties
+  })
+  return { databaseId: normalizeNotionId(created.id, 'database ID'), created: true }
+}
+
 async function upsertBrandMetadata(items: CatalogItem[]): Promise<void> {
   const existing = await catalogDb.brandMeta.toArray()
   const metadata = new Map<string, BrandMeta>(existing.map((brand) => [brand.brandName, brand]))
@@ -84,12 +146,17 @@ async function upsertBrandMetadata(items: CatalogItem[]): Promise<void> {
   await catalogDb.brandMeta.bulkPut([...metadata.values()])
 }
 
-export async function syncNotion(settings: AppSettings): Promise<{ pulled: number; pushed: number }> {
-  if (!settings.notionApiKey.trim() || !settings.notionDatabaseId.trim()) {
-    throw new Error('Enter both a Notion integration key and database ID before syncing.')
-  }
+export async function syncNotion(settings: AppSettings): Promise<{
+  pulled: number
+  pushed: number
+  databaseId: string
+  databaseCreated: boolean
+}> {
+  if (!settings.notionApiKey.trim()) throw new Error('Enter a Notion integration key before syncing.')
+  const database = await findOrCreateDatabase(settings)
+  const syncSettings = { ...settings, notionDatabaseId: database.databaseId }
 
-  const remotePages = await fetchDatabasePages(settings)
+  const remotePages = await fetchDatabasePages(syncSettings)
   const pageLinks: NotionLink[] = []
   const pulledItems: CatalogItem[] = []
   const locallyPreferredItems: CatalogItem[] = []
@@ -121,7 +188,13 @@ export async function syncNotion(settings: AppSettings): Promise<{ pulled: numbe
     if (localWins && existingLocalItem) {
       locallyPreferredItems.push(existingLocalItem)
     } else {
-      pulledItems.push({ ...remoteItem, id: localId })
+      pulledItems.push({
+        ...remoteItem,
+        id: localId,
+        featuredCount: remoteItem.featuredCount ?? existingLocalItem?.featuredCount,
+        lastFeaturedAt: remoteItem.lastFeaturedAt ?? existingLocalItem?.lastFeaturedAt,
+        nextFeaturedAt: remoteItem.nextFeaturedAt ?? existingLocalItem?.nextFeaturedAt
+      })
     }
     pageLinks.push({
       catalogItemId: localId,
@@ -144,11 +217,11 @@ export async function syncNotion(settings: AppSettings): Promise<{ pulled: numbe
     if (pushed > 0) await wait(350)
     const link = await catalogDb.notionLinks.get(item.id)
     const page = link
-      ? await notionRequest<{ id: string; last_edited_time?: string }>(settings, `/pages/${encodeURIComponent(link.notionPageId)}`, 'PATCH', {
+      ? await notionRequest<{ id: string; last_edited_time?: string }>(syncSettings, `/pages/${encodeURIComponent(link.notionPageId)}`, 'PATCH', {
           properties: catalogItemToNotionProperties(item)
         })
-      : await notionRequest<{ id: string; last_edited_time?: string }>(settings, '/pages', 'POST', {
-          parent: { database_id: settings.notionDatabaseId },
+      : await notionRequest<{ id: string; last_edited_time?: string }>(syncSettings, '/pages', 'POST', {
+          parent: { database_id: database.databaseId },
           properties: catalogItemToNotionProperties(item)
         })
 
@@ -163,5 +236,5 @@ export async function syncNotion(settings: AppSettings): Promise<{ pulled: numbe
     pushed += 1
   }
 
-  return { pulled: pulledItems.length, pushed }
+  return { pulled: pulledItems.length, pushed, databaseId: database.databaseId, databaseCreated: database.created }
 }

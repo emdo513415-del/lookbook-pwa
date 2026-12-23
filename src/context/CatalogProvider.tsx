@@ -52,7 +52,14 @@ export function CatalogProvider({ children }: PropsWithChildren) {
 
   const saveItem = useCallback(async (item: CatalogItem) => {
     await catalogDb.transaction('rw', catalogDb.catalogItems, catalogDb.brandMeta, catalogDb.notionLinks, async () => {
-      await catalogDb.catalogItems.put(item)
+      const existing = await catalogDb.catalogItems.get(item.id)
+      await catalogDb.catalogItems.put({
+        ...existing,
+        ...item,
+        featuredCount: item.featuredCount ?? existing?.featuredCount,
+        lastFeaturedAt: item.lastFeaturedAt ?? existing?.lastFeaturedAt,
+        nextFeaturedAt: item.nextFeaturedAt ?? existing?.nextFeaturedAt
+      })
       const link = await catalogDb.notionLinks.get(item.id)
       if (link) {
         await catalogDb.notionLinks.put({ ...link, localUpdatedAt: new Date().toISOString() })
@@ -77,6 +84,9 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     setError(null)
     try {
       const result = await syncNotion(settings)
+      if (result.databaseId !== settings.notionDatabaseId) {
+        await saveSettings({ ...settings, notionDatabaseId: result.databaseId })
+      }
       await refresh()
       return result
     } catch (caught) {
@@ -84,7 +94,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
       setError(message)
       throw new Error(message)
     }
-  }, [refresh, settings])
+  }, [refresh, saveSettings, settings])
 
   const resetRecommendationHistory = useCallback(async () => {
     await catalogDb.transaction('rw', catalogDb.catalogItems, catalogDb.brandMeta, catalogDb.recommendationHistory, catalogDb.notionLinks, async () => {

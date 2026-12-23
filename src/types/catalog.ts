@@ -22,6 +22,9 @@ export interface CatalogItem {
   sourceCurrency?: string
   exchangeRate?: number
   exchangeRateDate?: string
+  featuredCount?: number
+  lastFeaturedAt?: string
+  nextFeaturedAt?: string
   tags: string[]
   status: ItemInteractionStatus
   addedDate: string
@@ -58,6 +61,7 @@ export interface AppSettings {
   onboardingComplete: boolean
   notionApiKey: string
   notionDatabaseId: string
+  notionParentPageId: string
   aiEndpoint: string
   aiApiKey: string
   aiModel: string
@@ -82,6 +86,12 @@ export interface RecommendationHistory {
   createdAt: string
 }
 
+export interface WeeklyFeedRecord {
+  key: 'main'
+  weekKey: string
+  itemIds: string[]
+}
+
 export enum NotionPropertyKey {
   Name = 'Name',
   Brand = 'Brand',
@@ -101,6 +111,7 @@ export const defaultSettings: AppSettings = {
   onboardingComplete: false,
   notionApiKey: '',
   notionDatabaseId: '',
+  notionParentPageId: '',
   aiEndpoint: '',
   aiApiKey: '',
   aiModel: ''

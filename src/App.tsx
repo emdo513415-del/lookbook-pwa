@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { AddLinkModal } from './components/AddLinkModal'
 import { AlternativesModal } from './components/AlternativesModal'
@@ -9,6 +9,7 @@ import { MagazineToolbar } from './components/MagazineToolbar'
 import { QuickInspectModal } from './components/QuickInspectModal'
 import { SettingsModal } from './components/SettingsModal'
 import { TableOfContentsDrawer, type SpreadEntry } from './components/TableOfContentsDrawer'
+import { WeeklyFeedView } from './components/WeeklyFeedView'
 import { CatalogProvider } from './context/CatalogProvider'
 import { useCatalog } from './context/useCatalog'
 import { editorialSpreads } from './data/editorialSpreads'
@@ -40,6 +41,13 @@ function displayError(error: unknown): string {
   return error instanceof Error ? error.message : 'The requested change could not be saved.'
 }
 
+function getAutoSyncConnectionKey(apiKey: string, databaseId: string, parentPageId: string): string {
+  const parent = parentPageId.trim()
+  const database = databaseId.trim()
+  const target = parent || database.match(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/i)?.[0].replaceAll('-', '').toLowerCase() || database
+  return `${apiKey.trim()}\u0000${target}`
+}
+
 function MagazineApp() {
   const {
     items, brands, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
@@ -56,12 +64,15 @@ function MagazineApp() {
   const [editingArticle, setEditingArticle] = useState<EditorialArticle | null>(null)
   const [alternativesItem, setAlternativesItem] = useState<CatalogItem | null>(null)
   const [activeBrand, setActiveBrand] = useState<string | null>(null)
+  const [weeklyFeedOpen, setWeeklyFeedOpen] = useState(true)
   const [actionError, setActionError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [sampleDataPresent, setSampleDataPresent] = useState(false)
   const [online, setOnline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine)
   const lastRecommendationKey = useRef('')
+  const autoSyncConnection = useRef('')
+  const syncInProgress = useRef(false)
 
   const entries = useMemo<SpreadEntry[]>(() => [
     ...editorialSpreads,
@@ -135,6 +146,36 @@ function MagazineApp() {
     }
   }, [])
 
+  const handleSync = useCallback(async () => {
+    if (!online) {
+      setActionError('Notion sync is unavailable while offline. Your local catalog remains available.')
+      return
+    }
+    if (syncInProgress.current) return
+    syncInProgress.current = true
+    setSyncing(true)
+    setActionError('')
+    setStatusMessage('')
+    try {
+      const result = await syncWithNotion()
+      setStatusMessage(`${result.databaseCreated ? 'Notion database created · ' : ''}Notion sync complete · ${result.pulled} pulled · ${result.pushed} pushed`)
+    } catch (caught) {
+      setActionError(displayError(caught))
+    } finally {
+      syncInProgress.current = false
+      setSyncing(false)
+    }
+  }, [online, syncWithNotion])
+
+  useEffect(() => {
+    const hasCredentials = Boolean(settings.notionApiKey.trim())
+    const hasTarget = Boolean(settings.notionDatabaseId.trim() || settings.notionParentPageId.trim())
+    const connectionKey = getAutoSyncConnectionKey(settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId)
+    if (!online || !hasCredentials || !hasTarget || autoSyncConnection.current === connectionKey) return
+    autoSyncConnection.current = connectionKey
+    void handleSync()
+  }, [handleSync, online, settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId])
+
   useEffect(() => {
     const ids = recommendations.map((item) => item.id)
     const key = `${activeEntry.id}:${ids.join(',')}`
@@ -148,10 +189,17 @@ function MagazineApp() {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return
       if (contentsOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand) return
-      if (event.key === 'ArrowLeft' && selectedSpreadIndex > 0) {
+      if (event.key === 'ArrowLeft' && !weeklyFeedOpen && selectedSpreadIndex === 0) {
+        event.preventDefault()
+        setWeeklyFeedOpen(true)
+      } else if (event.key === 'ArrowLeft' && !weeklyFeedOpen && selectedSpreadIndex > 0) {
         event.preventDefault()
         setActiveSpreadIndex(selectedSpreadIndex - 1)
-      } else if (event.key === 'ArrowRight' && selectedSpreadIndex < entries.length - 1) {
+      } else if (event.key === 'ArrowRight' && weeklyFeedOpen && entries.length) {
+        event.preventDefault()
+        setWeeklyFeedOpen(false)
+        setActiveSpreadIndex(0)
+      } else if (event.key === 'ArrowRight' && !weeklyFeedOpen && selectedSpreadIndex < entries.length - 1) {
         event.preventDefault()
         setActiveSpreadIndex(selectedSpreadIndex + 1)
       }
@@ -159,27 +207,9 @@ function MagazineApp() {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [
-    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, entries.length,
+    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, entries.length, weeklyFeedOpen,
     selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
   ])
-
-  async function handleSync() {
-    if (!online) {
-      setActionError('Notion sync is unavailable while offline. Your local catalog remains available.')
-      return
-    }
-    setSyncing(true)
-    setActionError('')
-    setStatusMessage('')
-    try {
-      const result = await syncWithNotion()
-      setStatusMessage(`Notion sync complete · ${result.pulled} pulled · ${result.pushed} pushed`)
-    } catch (caught) {
-      setActionError(displayError(caught))
-    } finally {
-      setSyncing(false)
-    }
-  }
 
   function handleStatus(item: CatalogItem, status: ItemInteractionStatus) {
     void saveItem({ ...item, status }).catch((caught: unknown) => setActionError(displayError(caught)))
@@ -187,7 +217,14 @@ function MagazineApp() {
 
   function selectSpread(index: number) {
     setActiveBrand(null)
+    setWeeklyFeedOpen(false)
     setActiveSpreadIndex(index)
+    setContentsOpen(false)
+  }
+
+  function selectWeeklyFeed() {
+    setActiveBrand(null)
+    setWeeklyFeedOpen(true)
     setContentsOpen(false)
   }
 
@@ -228,14 +265,24 @@ function MagazineApp() {
       <MagazineToolbar
         issueMarker={activeBrand
           ? `Issue 01 · Brand index · ${activeBrand}`
-          : `Issue 01 · Spread ${String(selectedSpreadIndex + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')} · ${activeEntry.department}`}
-        canGoBack={!activeBrand && selectedSpreadIndex > 0}
-        canGoForward={!activeBrand && selectedSpreadIndex < entries.length - 1}
+          : weeklyFeedOpen
+            ? 'Issue 01 · This week’s edit'
+            : `Issue 01 · Spread ${String(selectedSpreadIndex + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')} · ${activeEntry.department}`}
+        canGoBack={!activeBrand && !weeklyFeedOpen}
+        canGoForward={!activeBrand && (weeklyFeedOpen || selectedSpreadIndex < entries.length - 1)}
         gestureMode={gestureMode}
         online={online}
         syncing={syncing}
-        onPrevious={() => setActiveSpreadIndex(Math.max(0, selectedSpreadIndex - 1))}
-        onNext={() => setActiveSpreadIndex(Math.min(entries.length - 1, selectedSpreadIndex + 1))}
+        onPrevious={() => {
+          if (selectedSpreadIndex === 0) setWeeklyFeedOpen(true)
+          else setActiveSpreadIndex(selectedSpreadIndex - 1)
+        }}
+        onNext={() => {
+          if (weeklyFeedOpen) {
+            setWeeklyFeedOpen(false)
+            setActiveSpreadIndex(0)
+          } else setActiveSpreadIndex(Math.min(entries.length - 1, selectedSpreadIndex + 1))
+        }}
         onContents={() => setContentsOpen(true)}
         onAddLink={() => setAddLinkOpen(true)}
         onAssistant={() => { setActiveBrand(null); setAssistantOpen(true) }}
@@ -262,17 +309,21 @@ function MagazineApp() {
           onAddLink={() => setAddLinkOpen(true)}
         />
       ) : (
-        <MagazineSpreadView
-          spread={activeEntry}
-          article={activeArticle}
-          items={spreadItems}
-          recommendations={recommendations}
-          gestureMode={gestureMode}
-          onStatus={handleStatus}
-          onInspect={setSelectedItem}
-          onAddLink={() => setAddLinkOpen(true)}
-          onEditArticle={editArticle}
-        />
+        weeklyFeedOpen ? (
+          <WeeklyFeedView items={items} gestureMode={gestureMode} onStatus={handleStatus} onInspect={setSelectedItem} onAddLink={() => setAddLinkOpen(true)} />
+        ) : (
+          <MagazineSpreadView
+            spread={activeEntry}
+            article={activeArticle}
+            items={spreadItems}
+            recommendations={recommendations}
+            gestureMode={gestureMode}
+            onStatus={handleStatus}
+            onInspect={setSelectedItem}
+            onAddLink={() => setAddLinkOpen(true)}
+            onEditArticle={editArticle}
+          />
+        )
       )}
 
       {import.meta.env.DEV && (
@@ -295,8 +346,10 @@ function MagazineApp() {
         entries={entries}
         brands={prioritizedBrands}
         activeEntryId={activeEntry.id}
+        weeklyFeedActive={weeklyFeedOpen}
         onClose={() => setContentsOpen(false)}
         onSelectSpread={selectSpread}
+        onSelectWeeklyFeed={selectWeeklyFeed}
         onSelectBrand={selectBrand}
       />
       {settingsOpen && (

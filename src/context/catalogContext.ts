@@ -18,7 +18,7 @@ export interface CatalogContextValue {
   markBrandSeen: (brandName: string) => Promise<void>
   setActiveSpreadIndex: (index: number) => void
   setGestureMode: (enabled: boolean) => void
-  syncWithNotion: () => Promise<{ pulled: number; pushed: number }>
+  syncWithNotion: () => Promise<{ pulled: number; pushed: number; databaseId: string; databaseCreated: boolean }>
   resetRecommendationHistory: () => Promise<void>
   recordRecommendations: (itemIds: string[]) => Promise<void>
   seedSampleData: () => Promise<void>

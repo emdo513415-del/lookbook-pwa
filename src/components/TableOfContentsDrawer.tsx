@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { House, X } from 'lucide-react'
 import type { BrandMeta, EditorialArticle, MagazineSpread } from '../types/catalog'
 
 export interface SpreadEntry extends MagazineSpread {
@@ -10,13 +10,15 @@ interface TableOfContentsDrawerProps {
   entries: SpreadEntry[]
   brands: BrandMeta[]
   activeEntryId: string
+  weeklyFeedActive: boolean
   onClose: () => void
+  onSelectWeeklyFeed: () => void
   onSelectSpread: (index: number) => void
   onSelectBrand: (brandName: string) => void
 }
 
 export function TableOfContentsDrawer({
-  open, entries, brands, activeEntryId, onClose, onSelectSpread, onSelectBrand
+  open, entries, brands, activeEntryId, weeklyFeedActive, onClose, onSelectWeeklyFeed, onSelectSpread, onSelectBrand
 }: TableOfContentsDrawerProps) {
   if (!open) return null
 
@@ -32,6 +34,16 @@ export function TableOfContentsDrawer({
           <button onClick={onClose} aria-label="Close" className="rounded-full p-2 hover:bg-surface"><X size={19} /></button>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+          <button
+            onClick={onSelectWeeklyFeed}
+            className={`mb-7 flex w-full items-center gap-3 border-b border-line py-3 text-left transition hover:bg-surface/40 ${weeklyFeedActive ? 'bg-surface/50' : ''}`}
+          >
+            <House size={16} />
+            <span>
+              <span className="block font-editorial text-[21px] leading-tight">This week’s edit</span>
+              <span className="mt-1 block text-[9px] uppercase tracking-[0.12em] text-muted">New & returning finds · up to 20</span>
+            </span>
+          </button>
           <p className="mb-3 text-[9px] font-semibold uppercase tracking-[0.17em] text-muted">Spreads & stories</p>
           <nav className="space-y-1">
             {entries.map((entry, index) => (

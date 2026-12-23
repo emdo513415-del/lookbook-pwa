@@ -28,22 +28,24 @@ The GitHub Actions workflow at `.github/workflows/deploy.yml` builds the app wit
 - `src/context/` — shared catalog, settings, spread, and gesture state
 - `src/services/` — Notion API and property mapper, AI adapters/recommendations, markup recognizer
 - `src/data/` — editorial spread copy and the development-only sample seeder
-- `src/components/` — spread, product, TOC, brand, settings, import, Q&A, and inspection views
+- `src/components/` — weekly home feed, spread, product, TOC, brand, settings, import, Q&A, and inspection views
 - `vite.config.ts` — PWA manifest, share target, service worker, and runtime caches
 
 ## Local-first data
 
-Catalog products, brand visit priority, editorial articles, settings, Notion page links, and recommendation history are stored in the browser's IndexedDB database `forme-lookbook`. The Notion and optional AI credentials are stored in that same browser database; IndexedDB is not encrypted. Avoid saving shared secrets on a shared device.
+Catalog products, hidden feature counts and resurfacing dates, the current week's selection, brand visit priority, editorial articles, settings, Notion page links, and recommendation history are stored in the browser's IndexedDB database `forme-lookbook`. The Notion and optional AI credentials are stored in that same browser database; IndexedDB is not encrypted. Avoid saving shared secrets on a shared device.
+
+The home page selects at most 20 unique products for each UTC Monday-to-Sunday week. New products are eligible immediately; previously featured products become eligible again after a per-item randomized 15–30-day interval. The selected set survives reloads for that week. Browsing spreads and brand pages remains separate from the weekly feed.
 
 The development build offers **Load development sample catalog** when the catalog is empty and **Remove sample catalog preview** after seeded records are present. Removal targets only the seeder's fixed sample IDs, preserves other catalog data, and removes local references; it does not delete copies already synced to Notion. The sample seeder is dynamically imported and guarded by `import.meta.env.DEV`; these controls are not included in production builds.
 
 ## Notion
 
-Open Settings to enter a Notion integration key and database ID. Share the database with the integration and create these exact properties:
+Open Settings to enter a Notion integration key and either an existing database ID or a parent page ID. Share the database or parent page with the integration. If the database ID is blank, the first sync searches that parent page for a database named `FORME Lookbook`; if it cannot find one, it creates the database with the required schema:
 
 `Name` (title), `Brand` (rich text), `Department` (select), `Image URL` (URL), `Price` (number), `Tags` (multi-select), `Status` (select), `Added Date` (date), `Notes/Specs` (rich text), and `URL` (URL).
 
-Use a private, trusted HTTPS reverse proxy for deployments where Notion blocks browser CORS or where credentials must not be sent from a browser. Configure its base URL as `VITE_NOTION_PROXY_URL` (the client appends `/v1` and forwards the user's key in the `Authorization` header). The proxy should restrict origins, methods, paths, and request sizes, and must not log authorization headers. Do not put an integration key in a `VITE_*` environment variable or in source control.
+When credentials and a database or parent page are configured, sync runs automatically when the app opens and when it reconnects online; the toolbar button also starts a manual sync. Use a private, trusted HTTPS reverse proxy for deployments where Notion blocks browser CORS or where credentials must not be sent from a browser. Configure its base URL as `VITE_NOTION_PROXY_URL` (the client appends `/v1` and forwards the user's key in the `Authorization` header). The proxy should restrict origins, methods, paths, and request sizes, and must not log authorization headers. Do not put an integration key in a `VITE_*` environment variable or in source control.
 
 Sync pulls the connected database first, then pushes local records. Mapped records compare the locally changed time with Notion's last-edited time; the newer side wins before the resolved record is pushed. New local products are matched to an existing Notion record by URL when possible, and otherwise created. Database property names and select options must match the app's department and status values.
 
