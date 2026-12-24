@@ -439,6 +439,7 @@ function MagazineApp() {
         <AddLinkModal
           key={editingArticle?.id ?? 'new-entry'}
           settings={settings}
+          existingBrands={prioritizedBrands.map((brand) => brand.brandName)}
           initialUrl={editingArticle ? undefined : sharedLink.url}
           initialTitle={editingArticle ? undefined : sharedLink.title}
           initialText={editingArticle ? undefined : sharedLink.text}
@@ -460,6 +461,7 @@ function MagazineApp() {
       {selectedItem && (
         <QuickInspectModal
           item={selectedItem}
+          existingBrands={prioritizedBrands.map((brand) => brand.brandName)}
           sameBrandItems={getSameBrandItems(items, selectedItem)}
           onClose={() => setSelectedItem(null)}
           onSave={saveItem}

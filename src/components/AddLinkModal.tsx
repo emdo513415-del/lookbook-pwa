@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { summarizeArticle, summarizeProductPage } from '../services/aiService'
 import { convertToUSD, formatCurrency, parseCurrencyAmount } from '../services/exchangeRateService'
 import { fetchProductMetadata } from '../services/productMetadataService'
+import { findExistingBrand, suggestBrandFromDomain } from '../services/brandMatchingService'
 import { createUUID } from '../utils/createUUID'
 import { departments, ProductDepartment, type AppSettings, type CatalogItem, type EditorialArticle } from '../types/catalog'
 
@@ -10,6 +11,7 @@ type LinkKind = 'product' | 'article'
 
 interface AddLinkModalProps {
   settings: AppSettings
+  existingBrands: string[]
   initialUrl?: string
   initialTitle?: string
   initialText?: string
@@ -29,7 +31,7 @@ function isHttpUrl(value: string): URL | null {
 }
 
 export function AddLinkModal({
-  settings, initialUrl = '', initialTitle = '', initialText = '', existingArticle,
+  settings, existingBrands, initialUrl = '', initialTitle = '', initialText = '', existingArticle,
   onClose, onSaveItem, onSaveArticle
 }: AddLinkModalProps) {
   const isEditing = Boolean(existingArticle)
@@ -58,11 +60,18 @@ export function AddLinkModal({
   const [convertingPrice, setConvertingPrice] = useState(false)
   const [priceError, setPriceError] = useState('')
   const metadataRequestId = useRef(0)
+  const brandWasEdited = useRef(false)
   const enteredProductFields = useRef({ price: listedPrice, imageURL })
 
   useEffect(() => {
     enteredProductFields.current = { price: listedPrice, imageURL }
   }, [imageURL, listedPrice])
+
+  useEffect(() => {
+    if (kind !== 'product' || brandWasEdited.current) return
+    const suggestion = suggestBrandFromDomain(url, existingBrands)
+    if (suggestion) setBrand(suggestion)
+  }, [existingBrands, kind, url])
 
   useEffect(() => {
     const parsed = parseCurrencyAmount(listedPrice, listedCurrency)
@@ -124,7 +133,9 @@ export function AddLinkModal({
         const extractedTitle = metadata.title
         setTitle((current) => !current || current === initialTitle ? extractedTitle : current)
       }
-      if (metadata.brand) setBrand((current) => current || metadata.brand!)
+      if (metadata.brand && !brandWasEdited.current) {
+        setBrand((current) => current || findExistingBrand(metadata.brand!, existingBrands) || metadata.brand!)
+      }
       if (metadata.imageURL) setImageURL((current) => current || metadata.imageURL!)
       if (metadata.tags?.length) setTags((current) => current || metadata.tags!.join(', '))
 
@@ -170,7 +181,7 @@ export function AddLinkModal({
     } finally {
       if (requestId === metadataRequestId.current) setAutofilling(false)
     }
-  }, [initialTitle, settings, url])
+  }, [existingBrands, initialTitle, settings, url])
 
   useEffect(() => {
     if (kind !== 'product' || !isHttpUrl(url.trim())) return
@@ -303,7 +314,21 @@ export function AddLinkModal({
             {kind === 'product' ? (
               <div>
                 <label htmlFor="product-brand" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Brand</label>
-                <input id="product-brand" value={brand} onChange={(event) => setBrand(event.target.value)} placeholder="Auto-filled from URL if blank" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                <input
+                  id="product-brand"
+                  list="product-brand-options"
+                  value={brand}
+                  onChange={(event) => {
+                    brandWasEdited.current = true
+                    setBrand(event.target.value)
+                  }}
+                  placeholder="Choose an existing brand or enter a new one"
+                  autoComplete="off"
+                  className="w-full border border-line bg-paper px-3 py-3 text-sm"
+                />
+                <datalist id="product-brand-options">
+                  {existingBrands.map((existingBrand) => <option key={existingBrand} value={existingBrand} />)}
+                </datalist>
               </div>
             ) : (
               <div>

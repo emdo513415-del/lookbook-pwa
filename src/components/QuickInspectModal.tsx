@@ -5,6 +5,7 @@ import { convertToUSD, formatCurrency, parseCurrencyAmount } from '../services/e
 
 interface QuickInspectModalProps {
   item: CatalogItem
+  existingBrands: string[]
   sameBrandItems: CatalogItem[]
   onClose: () => void
   onSave: (item: CatalogItem) => Promise<void>
@@ -29,7 +30,7 @@ function limitDescriptionInput(value: string): string {
   return `${words.slice(0, 50).join(' ')}${/\s$/.test(value) ? ' ' : ''}`
 }
 
-export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDelete, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
+export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClose, onSave, onDelete, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
   const [name, setName] = useState(item.name)
   const [brand, setBrand] = useState(item.brand)
   const [department, setDepartment] = useState<ProductDepartment>(item.department)
@@ -220,7 +221,10 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="item-brand" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Brand</label>
-                <input id="item-brand" required value={brand} onChange={(event) => setBrand(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                <input id="item-brand" list="item-brand-options" required value={brand} onChange={(event) => setBrand(event.target.value)} placeholder="Choose an existing brand or enter a new one" autoComplete="off" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                <datalist id="item-brand-options">
+                  {existingBrands.map((existingBrand) => <option key={existingBrand} value={existingBrand} />)}
+                </datalist>
               </div>
               <div>
                 <label htmlFor="item-department" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Department</label>
