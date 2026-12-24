@@ -4,6 +4,7 @@ import { AddLinkModal } from './components/AddLinkModal'
 import { AlternativesModal } from './components/AlternativesModal'
 import { AssistantDrawer } from './components/AssistantDrawer'
 import { BrandPage } from './components/BrandPage'
+import { BrandManagementModal } from './components/BrandManagementModal'
 import { MagazineSpreadView } from './components/MagazineSpreadView'
 import { MagazineToolbar } from './components/MagazineToolbar'
 import { OwnedItemsPage } from './components/OwnedItemsPage'
@@ -52,12 +53,13 @@ function getAutoSyncConnectionKey(apiKey: string, databaseId: string, parentPage
 function MagazineApp() {
   const {
     items, brands, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
-    saveSettings, saveItem, deleteItem: deleteCatalogItem, saveArticle, markBrandSeen, setActiveSpreadIndex, setGestureMode,
+    saveSettings, saveItem, deleteItem: deleteCatalogItem, saveArticle, markBrandSeen, createBrand, renameBrand, deleteBrand: deleteCatalogBrand, setActiveSpreadIndex, setGestureMode,
     syncWithNotion, resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   } = useCatalog()
 
   const [sharedLink] = useState(initialSharedLink)
   const [contentsOpen, setContentsOpen] = useState(false)
+  const [brandManagementOpen, setBrandManagementOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [addLinkOpen, setAddLinkOpen] = useState(Boolean(sharedLink.url || sharedLink.title || sharedLink.text))
   const [assistantOpen, setAssistantOpen] = useState(false)
@@ -227,7 +229,7 @@ function MagazineApp() {
     function handleKey(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return
-      if (contentsOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
+      if (contentsOpen || brandManagementOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
       if (event.key === 'ArrowLeft' && !weeklyFeedOpen && selectedSpreadIndex === 0) {
         event.preventDefault()
         setWeeklyFeedOpen(true)
@@ -246,7 +248,7 @@ function MagazineApp() {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [
-    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
+    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, brandManagementOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
     selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
   ])
 
@@ -285,6 +287,17 @@ function MagazineApp() {
     setOwnedItemsOpen(false)
     setContentsOpen(false)
     setActiveBrand(brandName)
+  }
+
+  function openBrandManagement() {
+    setContentsOpen(false)
+    setBrandManagementOpen(true)
+  }
+
+  async function handleDeleteBrand(brandName: string) {
+    await deleteCatalogBrand(brandName)
+    if (activeBrand === brandName) setActiveBrand(null)
+    setStatusMessage(`Brand “${brandName}” and its products were deleted.`)
   }
 
   function selectOwnedItems() {
@@ -424,8 +437,22 @@ function MagazineApp() {
         onSelectSpread={selectSpread}
         onSelectWeeklyFeed={selectWeeklyFeed}
         onSelectOwnedItems={selectOwnedItems}
+        onManageBrands={openBrandManagement}
         onSelectBrand={selectBrand}
       />
+      {brandManagementOpen && (
+        <BrandManagementModal
+          brands={prioritizedBrands}
+          items={items}
+          onClose={() => setBrandManagementOpen(false)}
+          onCreate={createBrand}
+          onRename={async (currentName, nextName) => {
+            await renameBrand(currentName, nextName)
+            if (activeBrand === currentName) setActiveBrand(nextName.trim())
+          }}
+          onDelete={handleDeleteBrand}
+        />
+      )}
       {settingsOpen && (
         <SettingsModal
           settings={settings}

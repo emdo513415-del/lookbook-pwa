@@ -17,6 +17,9 @@ export interface CatalogContextValue {
   deleteItem: (itemId: string) => Promise<void>
   saveArticle: (article: EditorialArticle) => Promise<void>
   markBrandSeen: (brandName: string) => Promise<void>
+  createBrand: (brandName: string) => Promise<void>
+  renameBrand: (currentName: string, nextName: string) => Promise<void>
+  deleteBrand: (brandName: string) => Promise<void>
   setActiveSpreadIndex: (index: number) => void
   setGestureMode: (enabled: boolean) => void
   syncWithNotion: () => Promise<{ pulled: number; pushed: number; removed: number; databaseId: string; databaseCreated: boolean }>

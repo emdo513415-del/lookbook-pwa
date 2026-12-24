@@ -1,4 +1,4 @@
-import { House, PackageOpen, X } from 'lucide-react'
+import { House, PackageOpen, Settings2, X } from 'lucide-react'
 import type { BrandMeta, EditorialArticle, MagazineSpread } from '../types/catalog'
 
 export interface SpreadEntry extends MagazineSpread {
@@ -16,13 +16,14 @@ interface TableOfContentsDrawerProps {
   onClose: () => void
   onSelectWeeklyFeed: () => void
   onSelectOwnedItems: () => void
+  onManageBrands: () => void
   onSelectSpread: (index: number) => void
   onSelectBrand: (brandName: string) => void
 }
 
 export function TableOfContentsDrawer({
   open, entries, brands, activeEntryId, weeklyFeedActive, ownedItemsActive, ownedItemCount,
-  onClose, onSelectWeeklyFeed, onSelectOwnedItems, onSelectSpread, onSelectBrand
+  onClose, onSelectWeeklyFeed, onSelectOwnedItems, onManageBrands, onSelectSpread, onSelectBrand
 }: TableOfContentsDrawerProps) {
   if (!open) return null
 
@@ -75,7 +76,12 @@ export function TableOfContentsDrawer({
             ))}
           </nav>
           <div className="mt-8">
-            <p className="mb-3 text-[9px] font-semibold uppercase tracking-[0.17em] text-muted">Featured brands · least recently seen</p>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.17em] text-muted">Featured brands · least recently seen</p>
+              <button onClick={onManageBrands} className="inline-flex items-center gap-1 text-[9px] uppercase tracking-[0.1em] text-muted hover:text-ink">
+                <Settings2 size={12} /> Manage
+              </button>
+            </div>
             {brands.length ? brands.map((brand, index) => (
               <button key={brand.brandName} onClick={() => onSelectBrand(brand.brandName)} className="flex w-full items-center justify-between border-b border-line py-3 text-left hover:bg-surface/40">
                 <span className="font-editorial text-xl">{brand.brandName}</span>

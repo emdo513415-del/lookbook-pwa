@@ -110,6 +110,94 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     await refresh()
   }, [refresh])
 
+  const createBrand = useCallback(async (brandName: string) => {
+    const trimmedName = brandName.trim()
+    if (!trimmedName) throw new Error('Enter a brand name.')
+    const existingBrands = await catalogDb.brandMeta.toArray()
+    if (existingBrands.some((brand) => brand.brandName.toLowerCase() === trimmedName.toLowerCase())) {
+      throw new Error(`“${trimmedName}” is already in your brand index.`)
+    }
+    await catalogDb.brandMeta.add({ brandName: trimmedName, lastSeenAt: null })
+    await refresh()
+  }, [refresh])
+
+  const renameBrand = useCallback(async (currentName: string, nextName: string) => {
+    const trimmedName = nextName.trim()
+    if (!trimmedName) throw new Error('Enter a brand name.')
+    if (trimmedName === currentName) return
+    if (await catalogDb.brandMeta.get(trimmedName)) {
+      throw new Error(`“${trimmedName}” is already in your brand index.`)
+    }
+
+    await catalogDb.transaction('rw', catalogDb.catalogItems, catalogDb.brandMeta, catalogDb.notionLinks, async () => {
+      const affectedItems = await catalogDb.catalogItems.where('brand').equals(currentName).toArray()
+      const updatedAt = new Date().toISOString()
+      for (const item of affectedItems) {
+        await catalogDb.catalogItems.put({ ...item, brand: trimmedName })
+        const link = await catalogDb.notionLinks.get(item.id)
+        if (link) await catalogDb.notionLinks.put({ ...link, localUpdatedAt: updatedAt })
+      }
+      const previousBrand = await catalogDb.brandMeta.get(currentName)
+      await catalogDb.brandMeta.put({ brandName: trimmedName, lastSeenAt: previousBrand?.lastSeenAt ?? null })
+      await catalogDb.brandMeta.delete(currentName)
+    })
+    await refresh()
+  }, [refresh])
+
+  const deleteBrand = useCallback(async (brandName: string) => {
+    if (notionOperationInProgress.current) throw new Error('Wait for the current Notion operation to finish, then try again.')
+    notionOperationInProgress.current = true
+    try {
+      const affectedItems = await catalogDb.catalogItems.where('brand').equals(brandName).toArray()
+      const linkedItems = (await Promise.all(
+        affectedItems.map(async (item) => ({ item, link: await catalogDb.notionLinks.get(item.id) }))
+      )).filter((entry): entry is typeof entry & { link: NonNullable<typeof entry.link> } => Boolean(entry.link))
+      if (linkedItems.length && (typeof navigator === 'undefined' || !navigator.onLine)) {
+        throw new Error('This brand has items synced to Notion. Reconnect before deleting it so the linked pages can be archived too.')
+      }
+
+      for (const [index, { link }] of linkedItems.entries()) {
+        try {
+          await archiveNotionPage(settings, link.notionPageId)
+        } catch (caught) {
+          const reason = caught instanceof Error ? caught.message : 'Notion page archival failed.'
+          throw new Error(`Brand deletion stopped after archiving ${index} of ${linkedItems.length} linked Notion pages. Local products were kept. ${reason}`)
+        }
+      }
+
+      const itemIds = new Set(affectedItems.map((item) => item.id))
+      await catalogDb.transaction(
+        'rw',
+        catalogDb.catalogItems,
+        catalogDb.brandMeta,
+        catalogDb.notionLinks,
+        catalogDb.weeklyFeed,
+        catalogDb.recommendationHistory,
+        async () => {
+          await catalogDb.catalogItems.bulkDelete([...itemIds])
+          await catalogDb.notionLinks.bulkDelete([...itemIds])
+          await catalogDb.brandMeta.delete(brandName)
+          const feed = await catalogDb.weeklyFeed.get('main')
+          if (feed) {
+            await catalogDb.weeklyFeed.put({
+              ...feed,
+              itemIds: feed.itemIds.filter((itemId) => !itemIds.has(itemId))
+            })
+          }
+          const history = await catalogDb.recommendationHistory.toArray()
+          for (const entry of history) {
+            const remainingIds = entry.itemIds.filter((itemId) => !itemIds.has(itemId))
+            if (remainingIds.length) await catalogDb.recommendationHistory.put({ ...entry, itemIds: remainingIds })
+            else await catalogDb.recommendationHistory.delete(entry.id)
+          }
+        }
+      )
+      await refresh()
+    } finally {
+      notionOperationInProgress.current = false
+    }
+  }, [refresh, settings])
+
   const syncWithNotion = useCallback(async () => {
     if (notionOperationInProgress.current) throw new Error('Wait for the current Notion operation to finish, then try again.')
     notionOperationInProgress.current = true
@@ -182,6 +270,9 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     deleteItem,
     saveArticle,
     markBrandSeen,
+    createBrand,
+    renameBrand,
+    deleteBrand,
     setActiveSpreadIndex,
     setGestureMode,
     syncWithNotion,
@@ -192,6 +283,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
   }), [
     items, brands, articles, settings, loading, error, activeSpreadIndex, gestureMode,
     refresh, saveSettings, saveItem, deleteItem, saveArticle, markBrandSeen, syncWithNotion,
+    createBrand, renameBrand, deleteBrand,
     resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   ])
 
