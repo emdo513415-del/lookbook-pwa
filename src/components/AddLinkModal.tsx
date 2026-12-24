@@ -200,6 +200,7 @@ export function AddLinkModal({
           } : {}),
           tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
           status: 'neutral',
+          ownership: 'unowned',
           addedDate,
           notesAndSpecs: notes.trim(),
           url: parsedUrl.toString()

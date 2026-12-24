@@ -127,14 +127,14 @@ function tagSimilarity(item: CatalogItem, liked: CatalogItem[]): number {
 }
 
 export function getRecommendations(items: CatalogItem[], excludeIds: string[] = []): CatalogItem[] {
-  const liked = items.filter((item) => item.status === 'liked' || item.status === 'shortlisted')
+  const liked = items.filter((item) => item.ownership === 'owned' || item.status === 'liked' || item.status === 'shortlisted')
   const disliked = items.filter((item) => item.status === 'disliked')
   const likedBrands = new Set(liked.map((item) => item.brand))
   const dislikedBrands = new Set(disliked.map((item) => item.brand))
   const likedDepartments = new Set(liked.map((item) => item.department))
   const dislikedTags = new Set(disliked.flatMap((item) => item.tags.map((tag) => tag.toLowerCase())))
   return items
-    .filter((item) => item.status !== 'disliked' && !excludeIds.includes(item.id))
+    .filter((item) => item.ownership !== 'owned' && item.status !== 'disliked' && !excludeIds.includes(item.id))
     .map((item) => ({
       item,
       score: tagSimilarity(item, liked) +

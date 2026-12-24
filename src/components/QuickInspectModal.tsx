@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Bookmark, CircleSlash, ExternalLink, Heart, Sparkles, X } from 'lucide-react'
-import { departments, ProductDepartment, type CatalogItem, type ItemInteractionStatus } from '../types/catalog'
+import { departments, ProductDepartment, type CatalogItem, type ItemInteractionStatus, type ItemOwnership } from '../types/catalog'
 import { formatCurrency } from '../services/exchangeRateService'
 
 interface QuickInspectModalProps {
@@ -43,6 +43,7 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
   const [url, setURL] = useState(item.url)
   const [addedDate, setAddedDate] = useState(item.addedDate.slice(0, 10))
   const [status, setStatus] = useState<ItemInteractionStatus>(item.status)
+  const [ownership, setOwnership] = useState<ItemOwnership>(item.ownership ?? 'unowned')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -60,6 +61,7 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
     setURL(item.url)
     setAddedDate(item.addedDate.slice(0, 10))
     setStatus(item.status)
+    setOwnership(item.ownership ?? 'unowned')
     setError('')
   }, [item])
 
@@ -112,7 +114,8 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
         notesAndSpecs: notes.trim(),
         url: parsedURL.toString(),
         addedDate: `${addedDate}T00:00:00.000Z`,
-        status
+        status,
+        ownership
       })
       onClose()
     } catch (caught) {
@@ -228,6 +231,13 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
             <div>
               <label htmlFor="item-notes" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Notes & specs</label>
               <textarea id="item-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className="w-full resize-y border border-line bg-paper p-3 text-sm leading-6" />
+            </div>
+            <div>
+              <label htmlFor="item-ownership" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Collection</label>
+              <select id="item-ownership" value={ownership} onChange={(event) => setOwnership(event.target.value as ItemOwnership)} className="w-full border border-line bg-paper px-3 py-3 text-sm">
+                <option value="unowned">Unowned · editorial consideration</option>
+                <option value="owned">Owned · my collection</option>
+              </select>
             </div>
             <div>
               <p className="mb-2 text-[9px] uppercase tracking-[0.14em] text-muted">Your response</p>

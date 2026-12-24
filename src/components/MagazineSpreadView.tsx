@@ -1,6 +1,5 @@
 import { ArrowDownRight, Pencil, Plus } from 'lucide-react'
 import { ProductCard } from './ProductCard'
-import { RelatedArticlesSection } from './RelatedArticlesSection'
 import type { CatalogItem, EditorialArticle, MagazineSpread, ItemInteractionStatus } from '../types/catalog'
 
 interface MagazineSpreadViewProps {
@@ -114,8 +113,6 @@ export function MagazineSpreadView({
           </p>
         )}
       </section>
-
-      <RelatedArticlesSection department={spread.department} />
     </main>
   )
 }

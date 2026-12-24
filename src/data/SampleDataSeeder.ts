@@ -11,6 +11,7 @@ const sampleItems: CatalogItem[] = [
     price: 188,
     tags: ['cotton', 'layering', 'workwear', 'neutral'],
     status: 'liked',
+    ownership: 'unowned',
     addedDate: '2026-03-08T10:00:00.000Z',
     notesAndSpecs: 'Washed organic cotton canvas. Unlined, corozo buttons, relaxed fit. Consider sizing down for a closer shape.',
     url: 'https://example.com/atelier-field-chore-coat'
@@ -24,6 +25,7 @@ const sampleItems: CatalogItem[] = [
     price: 48,
     tags: ['ceramic', 'stoneware', 'handmade', 'table'],
     status: 'shortlisted',
+    ownership: 'unowned',
     addedDate: '2026-03-07T10:00:00.000Z',
     notesAndSpecs: 'Speckled stoneware with a satin glaze. Dishwasher safe. Each piece varies slightly.',
     url: 'https://example.com/morrow-breakfast-bowl'
@@ -37,6 +39,7 @@ const sampleItems: CatalogItem[] = [
     price: 62,
     tags: ['glass', 'kitchen', 'handmade', 'dining'],
     status: 'neutral',
+    ownership: 'unowned',
     addedDate: '2026-03-06T10:00:00.000Z',
     notesAndSpecs: 'Recycled borosilicate glass, 350 ml. Cork stopper included.',
     url: 'https://example.com/sunday-cruet'
@@ -50,6 +53,7 @@ const sampleItems: CatalogItem[] = [
     price: 34,
     tags: ['craft', 'repair', 'cotton', 'beginner'],
     status: 'liked',
+    ownership: 'unowned',
     addedDate: '2026-03-05T10:00:00.000Z',
     notesAndSpecs: 'Includes six plant-dyed cotton threads, two needles, a darning mushroom guide, and a cotton pouch.',
     url: 'https://example.com/needle-frame-mending-kit'
@@ -63,6 +67,7 @@ const sampleItems: CatalogItem[] = [
     price: 28,
     tags: ['skincare', 'mineral', 'refillable', 'daily'],
     status: 'neutral',
+    ownership: 'unowned',
     addedDate: '2026-03-04T10:00:00.000Z',
     notesAndSpecs: 'Fragrance-free daily balm in a recyclable aluminum tin. Patch-test before use.',
     url: 'https://example.com/field-notes-mineral-balm'
@@ -76,6 +81,7 @@ const sampleItems: CatalogItem[] = [
     price: 16,
     tags: ['paper', 'everyday carry', 'writing', 'recycled'],
     status: 'neutral',
+    ownership: 'unowned',
     addedDate: '2026-03-03T10:00:00.000Z',
     notesAndSpecs: 'A6, 48 pages each, recycled uncoated stock. Two ruled books and one blank.',
     url: 'https://example.com/common-practice-notebooks'
@@ -89,6 +95,7 @@ const sampleItems: CatalogItem[] = [
     price: 42,
     tags: ['photography', 'book', 'print', 'culture'],
     status: 'neutral',
+    ownership: 'unowned',
     addedDate: '2026-03-02T10:00:00.000Z',
     notesAndSpecs: 'Softcover, 112 pages, 21 × 26 cm. Printed on FSC-certified uncoated paper.',
     url: 'https://example.com/margot-press-small-hours'

@@ -40,13 +40,16 @@ export async function loadWeeklyFeed(now = new Date(), random = Math.random): Pr
       const itemsById = new Map(allItems.map((item) => [item.id, item]))
       const savedFeed = await catalogDb.weeklyFeed.get('main')
       const itemIds = (savedFeed?.weekKey === weekKey ? savedFeed.itemIds : [])
-        .filter((id) => itemsById.has(id))
+        .filter((id) => {
+          const item = itemsById.get(id)
+          return item && item.ownership !== 'owned'
+        })
         .slice(0, WEEKLY_FEED_LIMIT)
       const availableSlots = WEEKLY_FEED_LIMIT - itemIds.length
       const recommendedRank = new Map(getRecommendations(allItems).map((item, index) => [item.id, index]))
 
       const candidates = allItems
-        .filter((item) => !itemIds.includes(item.id) && isDue(item, nowTimestamp))
+        .filter((item) => item.ownership !== 'owned' && !itemIds.includes(item.id) && isDue(item, nowTimestamp))
         .sort((left, right) => {
           const leftCount = left.featuredCount ?? 0
           const rightCount = right.featuredCount ?? 0
@@ -86,7 +89,7 @@ export async function loadWeeklyFeed(now = new Date(), random = Math.random): Pr
         items: itemIds.map((id) => itemsById.get(id)).filter((item): item is CatalogItem => Boolean(item)),
         weekKey,
         remainingSlots: WEEKLY_FEED_LIMIT - itemIds.length,
-        totalItems: allItems.length
+        totalItems: allItems.filter((item) => item.ownership !== 'owned').length
       }
     }
   )

@@ -4,6 +4,38 @@ import { ProductDepartment, type RelatedArticle, type RelatedArticleCache } from
 const rssEndpoint = 'https://lookbook-gdelt-proxy.emdo513415.workers.dev/rss'
 export const relatedArticlesCacheDurationMs = 6 * 60 * 60 * 1000
 
+const namedEntities: Record<string, string> = {
+  amp: '&',
+  apos: "'",
+  gt: '>',
+  lt: '<',
+  nbsp: '\u00a0',
+  quot: '"'
+}
+
+export function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(#(?:x[\da-f]+|\d+)|[a-z]+);/gi, (entity, reference: string) => {
+    if (reference.startsWith('#')) {
+      const codePoint = reference[1]?.toLowerCase() === 'x'
+        ? Number.parseInt(reference.slice(2), 16)
+        : Number.parseInt(reference.slice(1), 10)
+      if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+        return entity
+      }
+      return String.fromCodePoint(codePoint)
+    }
+    return namedEntities[reference.toLowerCase()] ?? entity
+  })
+}
+
+export function cleanRelatedArticle(article: RelatedArticle): RelatedArticle {
+  return {
+    ...article,
+    title: decodeHtmlEntities(article.title),
+    summary: decodeHtmlEntities(article.summary)
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object'
 }
@@ -48,10 +80,10 @@ function parseArticle(value: unknown, department: ProductDepartment, index: numb
 
   return {
     id: url,
-    title: value.title.trim(),
+    title: decodeHtmlEntities(value.title.trim()),
     url,
     publishedAt,
-    summary: typeof value.summary === 'string' ? value.summary.trim() : '',
+    summary: typeof value.summary === 'string' ? decodeHtmlEntities(value.summary.trim()) : '',
     imageUrl: value.imageUrl === null ? null : httpURL(value.imageUrl),
     source: typeof value.source === 'string' ? value.source.trim() : '',
     department

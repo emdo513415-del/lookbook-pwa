@@ -9,6 +9,7 @@ export enum ProductDepartment {
 }
 
 export type ItemInteractionStatus = 'neutral' | 'liked' | 'disliked' | 'shortlisted'
+export type ItemOwnership = 'owned' | 'unowned'
 
 export interface CatalogItem {
   id: string
@@ -27,6 +28,7 @@ export interface CatalogItem {
   nextFeaturedAt?: string
   tags: string[]
   status: ItemInteractionStatus
+  ownership: ItemOwnership
   addedDate: string
   notesAndSpecs: string
   url: string

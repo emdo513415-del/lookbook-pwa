@@ -6,6 +6,7 @@ import { AssistantDrawer } from './components/AssistantDrawer'
 import { BrandPage } from './components/BrandPage'
 import { MagazineSpreadView } from './components/MagazineSpreadView'
 import { MagazineToolbar } from './components/MagazineToolbar'
+import { OwnedItemsPage } from './components/OwnedItemsPage'
 import { QuickInspectModal } from './components/QuickInspectModal'
 import { SettingsModal } from './components/SettingsModal'
 import { TableOfContentsDrawer, type SpreadEntry } from './components/TableOfContentsDrawer'
@@ -64,6 +65,7 @@ function MagazineApp() {
   const [editingArticle, setEditingArticle] = useState<EditorialArticle | null>(null)
   const [alternativesItem, setAlternativesItem] = useState<CatalogItem | null>(null)
   const [activeBrand, setActiveBrand] = useState<string | null>(null)
+  const [ownedItemsOpen, setOwnedItemsOpen] = useState(false)
   const [weeklyFeedOpen, setWeeklyFeedOpen] = useState(true)
   const [actionError, setActionError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
@@ -93,7 +95,7 @@ function MagazineApp() {
   const activeEntry: SpreadEntry = entries[selectedSpreadIndex] ?? { ...editorialSpreads[0], article: undefined }
   const activeArticle = activeEntry.article
   const spreadItems = useMemo(
-    () => items.filter((item) => item.department === activeEntry.department),
+    () => items.filter((item) => item.department === activeEntry.department && item.ownership !== 'owned'),
     [items, activeEntry.department]
   )
   const recommendations = useMemo(
@@ -110,7 +112,7 @@ function MagazineApp() {
   )
   const currentBrand = activeBrand ? prioritizedBrands.find((brand) => brand.brandName === activeBrand) : undefined
   const brandItems = useMemo(
-    () => activeBrand ? items.filter((item) => item.brand === activeBrand) : [],
+    () => activeBrand ? items.filter((item) => item.brand === activeBrand && item.ownership !== 'owned') : [],
     [activeBrand, items]
   )
 
@@ -225,7 +227,7 @@ function MagazineApp() {
     function handleKey(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return
-      if (contentsOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand) return
+      if (contentsOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
       if (event.key === 'ArrowLeft' && !weeklyFeedOpen && selectedSpreadIndex === 0) {
         event.preventDefault()
         setWeeklyFeedOpen(true)
@@ -244,7 +246,7 @@ function MagazineApp() {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [
-    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, entries.length, weeklyFeedOpen,
+    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
     selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
   ])
 
@@ -266,6 +268,7 @@ function MagazineApp() {
 
   function selectSpread(index: number) {
     setActiveBrand(null)
+    setOwnedItemsOpen(false)
     setWeeklyFeedOpen(false)
     setActiveSpreadIndex(index)
     setContentsOpen(false)
@@ -273,13 +276,22 @@ function MagazineApp() {
 
   function selectWeeklyFeed() {
     setActiveBrand(null)
+    setOwnedItemsOpen(false)
     setWeeklyFeedOpen(true)
     setContentsOpen(false)
   }
 
   function selectBrand(brandName: string) {
+    setOwnedItemsOpen(false)
     setContentsOpen(false)
     setActiveBrand(brandName)
+  }
+
+  function selectOwnedItems() {
+    setActiveBrand(null)
+    setOwnedItemsOpen(true)
+    setWeeklyFeedOpen(false)
+    setContentsOpen(false)
   }
 
   function saveImportedArticle(article: EditorialArticle) {
@@ -314,11 +326,13 @@ function MagazineApp() {
       <MagazineToolbar
         issueMarker={activeBrand
           ? `Issue 01 · Brand index · ${activeBrand}`
-          : weeklyFeedOpen
+          : ownedItemsOpen
+            ? 'Issue 01 · Your owned collection'
+            : weeklyFeedOpen
             ? 'Issue 01 · This week’s edit'
             : `Issue 01 · Spread ${String(selectedSpreadIndex + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')} · ${activeEntry.department}`}
-        canGoBack={!activeBrand && !weeklyFeedOpen}
-        canGoForward={!activeBrand && (weeklyFeedOpen || selectedSpreadIndex < entries.length - 1)}
+        canGoBack={!activeBrand && !ownedItemsOpen && !weeklyFeedOpen}
+        canGoForward={!activeBrand && !ownedItemsOpen && (weeklyFeedOpen || selectedSpreadIndex < entries.length - 1)}
         gestureMode={gestureMode}
         online={online}
         syncing={syncing}
@@ -357,9 +371,17 @@ function MagazineApp() {
           onInspect={setSelectedItem}
           onAddLink={() => setAddLinkOpen(true)}
         />
+      ) : ownedItemsOpen ? (
+        <OwnedItemsPage
+          items={items.filter((item) => item.ownership === 'owned')}
+          gestureMode={gestureMode}
+          onBack={selectWeeklyFeed}
+          onStatus={handleStatus}
+          onInspect={setSelectedItem}
+        />
       ) : (
         weeklyFeedOpen ? (
-          <WeeklyFeedView items={items} gestureMode={gestureMode} onStatus={handleStatus} onInspect={setSelectedItem} onAddLink={() => setAddLinkOpen(true)} />
+          <WeeklyFeedView items={items} department={activeEntry.department} gestureMode={gestureMode} onStatus={handleStatus} onInspect={setSelectedItem} onAddLink={() => setAddLinkOpen(true)} />
         ) : (
           <MagazineSpreadView
             spread={activeEntry}
@@ -396,9 +418,12 @@ function MagazineApp() {
         brands={prioritizedBrands}
         activeEntryId={activeEntry.id}
         weeklyFeedActive={weeklyFeedOpen}
+        ownedItemsActive={ownedItemsOpen}
+        ownedItemCount={items.filter((item) => item.ownership === 'owned').length}
         onClose={() => setContentsOpen(false)}
         onSelectSpread={selectSpread}
         onSelectWeeklyFeed={selectWeeklyFeed}
+        onSelectOwnedItems={selectOwnedItems}
         onSelectBrand={selectBrand}
       />
       {settingsOpen && (

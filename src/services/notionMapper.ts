@@ -39,7 +39,8 @@ function notesForNotion(item: CatalogItem): string {
     exchangeRateDate: item.exchangeRateDate,
     featuredCount: item.featuredCount,
     lastFeaturedAt: item.lastFeaturedAt,
-    nextFeaturedAt: item.nextFeaturedAt
+    nextFeaturedAt: item.nextFeaturedAt,
+    ownership: item.ownership ?? 'unowned'
   }
   if (Object.values(metadata).every((value) => value === undefined)) return notes
   return `${notes}${notes ? '\n' : ''}[FORME_META_V1:${JSON.stringify(metadata)}]`
@@ -48,7 +49,7 @@ function notesForNotion(item: CatalogItem): string {
 function notesFromNotion(value: string): Pick<CatalogItem,
   'notesAndSpecs' | 'description' | 'sourcePrice' | 'sourceCurrency' | 'exchangeRate' | 'exchangeRateDate' |
   'featuredCount' | 'lastFeaturedAt' | 'nextFeaturedAt'
-> {
+> & { ownership?: CatalogItem['ownership'] } {
   const match = value.match(/\n?\[FORME_(?:META|PRICE)_V1:(\{[^\n]*\})\]$/)
   if (!match || match.index === undefined) return { notesAndSpecs: value }
   try {
@@ -64,7 +65,8 @@ function notesFromNotion(value: string): Pick<CatalogItem,
       ...(typeof record.exchangeRateDate === 'string' ? { exchangeRateDate: record.exchangeRateDate } : {}),
       ...(typeof record.featuredCount === 'number' && Number.isInteger(record.featuredCount) && record.featuredCount >= 0 ? { featuredCount: record.featuredCount } : {}),
       ...(typeof record.lastFeaturedAt === 'string' && Number.isFinite(Date.parse(record.lastFeaturedAt)) ? { lastFeaturedAt: record.lastFeaturedAt } : {}),
-      ...(typeof record.nextFeaturedAt === 'string' && Number.isFinite(Date.parse(record.nextFeaturedAt)) ? { nextFeaturedAt: record.nextFeaturedAt } : {})
+      ...(typeof record.nextFeaturedAt === 'string' && Number.isFinite(Date.parse(record.nextFeaturedAt)) ? { nextFeaturedAt: record.nextFeaturedAt } : {}),
+      ...(record.ownership === 'owned' || record.ownership === 'unowned' ? { ownership: record.ownership } : {})
     }
   } catch {
     return { notesAndSpecs: value }
@@ -117,6 +119,7 @@ export function notionPageToCatalogItem(page: NotionPage, localId: string): Cata
     price: properties[NotionPropertyKey.Price]?.number ?? null,
     tags: (properties[NotionPropertyKey.Tags]?.multi_select ?? []).map((tag) => tag.name ?? ''),
     status: status as ItemInteractionStatus,
+    ownership: priceNotes.ownership ?? 'unowned',
     addedDate,
     ...priceNotes,
     url: properties[NotionPropertyKey.URL]?.url ?? ''

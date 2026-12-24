@@ -1,4 +1,4 @@
-import { House, X } from 'lucide-react'
+import { House, PackageOpen, X } from 'lucide-react'
 import type { BrandMeta, EditorialArticle, MagazineSpread } from '../types/catalog'
 
 export interface SpreadEntry extends MagazineSpread {
@@ -11,14 +11,18 @@ interface TableOfContentsDrawerProps {
   brands: BrandMeta[]
   activeEntryId: string
   weeklyFeedActive: boolean
+  ownedItemsActive: boolean
+  ownedItemCount: number
   onClose: () => void
   onSelectWeeklyFeed: () => void
+  onSelectOwnedItems: () => void
   onSelectSpread: (index: number) => void
   onSelectBrand: (brandName: string) => void
 }
 
 export function TableOfContentsDrawer({
-  open, entries, brands, activeEntryId, weeklyFeedActive, onClose, onSelectWeeklyFeed, onSelectSpread, onSelectBrand
+  open, entries, brands, activeEntryId, weeklyFeedActive, ownedItemsActive, ownedItemCount,
+  onClose, onSelectWeeklyFeed, onSelectOwnedItems, onSelectSpread, onSelectBrand
 }: TableOfContentsDrawerProps) {
   if (!open) return null
 
@@ -42,6 +46,16 @@ export function TableOfContentsDrawer({
             <span>
               <span className="block font-editorial text-[21px] leading-tight">This week’s edit</span>
               <span className="mt-1 block text-[9px] uppercase tracking-[0.12em] text-muted">New & returning finds · up to 20</span>
+            </span>
+          </button>
+          <button
+            onClick={onSelectOwnedItems}
+            className={`mb-7 flex w-full items-center gap-3 border-b border-line py-3 text-left transition hover:bg-surface/40 ${ownedItemsActive ? 'bg-surface/50' : ''}`}
+          >
+            <PackageOpen size={16} />
+            <span>
+              <span className="block font-editorial text-[21px] leading-tight">Owned items</span>
+              <span className="mt-1 block text-[9px] uppercase tracking-[0.12em] text-muted">Your collection · {ownedItemCount}</span>
             </span>
           </button>
           <p className="mb-3 text-[9px] font-semibold uppercase tracking-[0.17em] text-muted">Spreads & stories</p>

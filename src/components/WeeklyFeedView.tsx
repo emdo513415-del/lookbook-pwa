@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { loadWeeklyFeed, type WeeklyFeedSelection } from '../services/weeklyFeedService'
-import type { CatalogItem, ItemInteractionStatus } from '../types/catalog'
-import { ProductCard } from './ProductCard'
+import type { CatalogItem, ItemInteractionStatus, ProductDepartment } from '../types/catalog'
+import { RelatedArticlesSection } from './RelatedArticlesSection'
 
 interface WeeklyFeedViewProps {
   items: CatalogItem[]
+  department: ProductDepartment
   gestureMode: boolean
   onStatus: (item: CatalogItem, status: ItemInteractionStatus) => boolean | void
   onInspect: (item: CatalogItem) => void
   onAddLink: () => void
 }
 
-export function WeeklyFeedView({ items, gestureMode, onStatus, onInspect, onAddLink }: WeeklyFeedViewProps) {
+export function WeeklyFeedView({ items, department, gestureMode, onStatus, onInspect, onAddLink }: WeeklyFeedViewProps) {
   const [selection, setSelection] = useState<WeeklyFeedSelection | null>(null)
   const [error, setError] = useState('')
 
@@ -47,7 +48,7 @@ export function WeeklyFeedView({ items, gestureMode, onStatus, onInspect, onAddL
           <p className="mb-4 text-[10px] uppercase tracking-[0.2em] text-muted">The weekly edit{weekLabel ? ` · Week of ${weekLabel}` : ''}</p>
           <h1 className="font-editorial text-[clamp(3.2rem,8vw,7.5rem)] leading-[0.83] tracking-[-0.045em]">Worth a closer look.</h1>
           <p className="mt-6 max-w-xl text-sm leading-7 text-ink/85 sm:mt-8 sm:text-base sm:leading-8">
-            New finds and returning favorites from your catalog, gathered into one small edit.
+            A collage of new finds, returning favorites, and stories chosen for your current department.
           </p>
         </div>
         <p className="shrink-0 text-[10px] uppercase tracking-[0.14em] text-muted">
@@ -63,37 +64,35 @@ export function WeeklyFeedView({ items, gestureMode, onStatus, onInspect, onAddL
         </p>
       )}
 
-      {selection?.items.length ? (
-        <section className="mt-8 sm:mt-12">
-          <div className="mb-5 flex items-end justify-between border-b border-line pb-3 sm:mb-7">
-            <div>
-              <p className="text-[9px] uppercase tracking-[0.18em] text-muted">New finds & familiar favorites</p>
-              <h2 className="mt-1 font-editorial text-3xl sm:text-4xl">Your lookbook</h2>
-            </div>
-            <span className="text-[9px] uppercase tracking-[0.12em] text-muted">
-              {selection.remainingSlots} {selection.remainingSlots === 1 ? 'place' : 'places'} left
-            </span>
+      {selection && (
+        <>
+          <div className="mt-8 flex justify-end text-[9px] uppercase tracking-[0.12em] text-muted sm:mt-12">
+            {selection.remainingSlots} {selection.remainingSlots === 1 ? 'product place' : 'product places'} left this week
           </div>
-          <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4 2xl:columns-5">
-            {selection.items.map((item) => (
-              <ProductCard key={item.id} item={item} gestureMode={gestureMode} onStatus={onStatus} onInspect={onInspect} />
-            ))}
-          </div>
-        </section>
-      ) : selection && (
-        <section className="mt-8 sm:mt-12">
-          {selection.totalItems ? (
-            <p className="border border-line bg-surface/35 px-5 py-6 text-sm leading-6 text-muted">
-              Everything in your catalog has had its turn this week. New finds appear right away; previous picks return after 15–30 days.
-            </p>
-          ) : (
-            <button onClick={onAddLink} className="flex min-h-48 w-full flex-col items-center justify-center gap-3 border border-dashed border-line text-center transition hover:bg-surface/40">
-              <Plus size={19} />
-              <span className="font-editorial text-2xl">Add the first piece</span>
-              <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Paste a product link</span>
-            </button>
+          <RelatedArticlesSection
+            department={department}
+            items={selection.items}
+            gestureMode={gestureMode}
+            onStatus={onStatus}
+            onInspect={onInspect}
+          />
+          {!selection.items.length && selection.totalItems > 0 && (
+            <section className="mt-5">
+              <p className="border border-line bg-surface/35 px-5 py-6 text-sm leading-6 text-muted">
+                Everything in your catalog has had its turn this week. New finds appear right away; previous picks return after 15–30 days.
+              </p>
+            </section>
           )}
-        </section>
+          {!selection.totalItems && (
+            <section className="mt-5">
+              <button onClick={onAddLink} className="flex min-h-48 w-full flex-col items-center justify-center gap-3 border border-dashed border-line text-center transition hover:bg-surface/40">
+                <Plus size={19} />
+                <span className="font-editorial text-2xl">Add the first piece</span>
+                <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Paste a product link</span>
+              </button>
+            </section>
+          )}
+        </>
       )}
     </main>
   )

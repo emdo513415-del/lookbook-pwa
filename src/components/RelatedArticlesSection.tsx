@@ -1,15 +1,41 @@
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, Newspaper, RefreshCw, X } from 'lucide-react'
+import { ProductCard } from './ProductCard'
 import {
   cacheRelatedArticles,
+  cleanRelatedArticle,
   fetchRelatedArticles,
   readCachedRelatedArticles,
   relatedArticlesCacheDurationMs
 } from '../services/editorialDiscoveryService'
-import type { ProductDepartment, RelatedArticle, RelatedArticleCache } from '../types/catalog'
+import type { CatalogItem, ItemInteractionStatus, ProductDepartment, RelatedArticle, RelatedArticleCache } from '../types/catalog'
 
 interface RelatedArticlesSectionProps {
   department: ProductDepartment
+  items: CatalogItem[]
+  gestureMode: boolean
+  onStatus: (item: CatalogItem, status: ItemInteractionStatus) => boolean | void
+  onInspect: (item: CatalogItem) => void
+}
+
+type FeedPost = { kind: 'item'; item: CatalogItem } | { kind: 'article'; article: RelatedArticle }
+
+function mixPosts(items: CatalogItem[], articles: RelatedArticle[]): FeedPost[] {
+  const posts: FeedPost[] = []
+  let itemIndex = 0
+  let articleIndex = 0
+  while (itemIndex < items.length || articleIndex < articles.length) {
+    const itemProgress = itemIndex / Math.max(items.length, 1)
+    const articleProgress = articleIndex / Math.max(articles.length, 1)
+    if (articleIndex < articles.length && (itemIndex >= items.length || articleProgress <= itemProgress)) {
+      posts.push({ kind: 'article', article: cleanRelatedArticle(articles[articleIndex]) })
+      articleIndex += 1
+    } else {
+      posts.push({ kind: 'item', item: items[itemIndex] })
+      itemIndex += 1
+    }
+  }
+  return posts
 }
 
 function shortSummary(value: string, maximum = 36): string {
@@ -78,7 +104,7 @@ function RelatedArticleModal({ article, onClose }: { article: RelatedArticle; on
   )
 }
 
-export function RelatedArticlesSection({ department }: RelatedArticlesSectionProps) {
+export function RelatedArticlesSection({ department, items, gestureMode, onStatus, onInspect }: RelatedArticlesSectionProps) {
   const [articles, setArticles] = useState<RelatedArticle[]>([])
   const [selectedArticle, setSelectedArticle] = useState<RelatedArticle | null>(null)
   const [fetchedAt, setFetchedAt] = useState('')
@@ -120,7 +146,7 @@ export function RelatedArticlesSection({ department }: RelatedArticlesSectionPro
       }
       if (!active) return
       if (cached) {
-        setArticles(cached.articles)
+        setArticles(cached.articles.map(cleanRelatedArticle))
         setFetchedAt(cached.fetchedAt)
       }
 
@@ -174,14 +200,15 @@ export function RelatedArticlesSection({ department }: RelatedArticlesSectionPro
   }, [department, online, retryVersion])
 
   const retrySearch = () => setRetryVersion((current) => current + 1)
+  const posts = mixPosts(items, articles)
 
   return (
     <>
-      <section className="mt-12 border-t border-line pt-7 sm:mt-16 sm:pt-9">
+      <section className="mt-8 border-t border-line pt-7 sm:mt-12 sm:pt-9">
         <div className="mb-5 flex items-end justify-between border-b border-line pb-3">
           <div>
-            <p className="text-[9px] uppercase tracking-[0.18em] text-muted">Related editorial · {department}</p>
-            <h2 className="mt-1 font-editorial text-3xl sm:text-4xl">From the journal</h2>
+            <p className="text-[9px] uppercase tracking-[0.18em] text-muted">Weekly collage · {department}</p>
+            <h2 className="mt-1 font-editorial text-3xl sm:text-4xl">Finds & stories</h2>
             {fetchedAt && <p className="mt-2 text-[10px] leading-5 text-muted">Saved {new Date(fetchedAt).toLocaleString()}</p>}
           </div>
           {loading && <span role="status" className="text-[9px] uppercase tracking-[0.12em] text-muted">{articles.length ? 'Refreshing…' : 'Loading…'}</span>}
@@ -192,10 +219,12 @@ export function RelatedArticlesSection({ department }: RelatedArticlesSectionPro
             <p role="alert" className="text-sm text-muted">{error}</p>
             <button type="button" onClick={retrySearch} className="inline-flex items-center gap-2 text-[9px] uppercase tracking-[0.12em]"><RefreshCw size={13} /> Try again</button>
           </div>
-        ) : articles.length ? (
+        ) : posts.length ? (
           <>
             <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
-              {articles.map((article) => <RelatedArticleCard key={article.id} article={article} onSelect={setSelectedArticle} />)}
+              {posts.map((post) => post.kind === 'item'
+                ? <ProductCard key={`item-${post.item.id}`} item={post.item} gestureMode={gestureMode} onStatus={onStatus} onInspect={onInspect} />
+                : <RelatedArticleCard key={`article-${post.article.id}`} article={post.article} onSelect={(article) => setSelectedArticle(cleanRelatedArticle(article))} />)}
             </div>
             <button type="button" onClick={retrySearch} disabled={!online || loading} className="mt-2 inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] text-muted hover:bg-surface disabled:opacity-50">
               <RefreshCw size={13} /> Refresh articles
