@@ -1,0 +1,131 @@
+import { useState, type FormEvent } from 'react'
+import { Pencil, Plus, Trash2, X } from 'lucide-react'
+import { normalizeTagName } from '../services/tagSuggestionService'
+import type { CatalogItem } from '../types/catalog'
+
+interface TagManagementModalProps {
+  tags: string[]
+  items: CatalogItem[]
+  onClose: () => void
+  onCreate: (name: string) => Promise<void>
+  onRename: (currentName: string, nextName: string) => Promise<void>
+  onDelete: (name: string) => Promise<void>
+}
+
+export function TagManagementModal({ tags, items, onClose, onCreate, onRename, onDelete }: TagManagementModalProps) {
+  const [newName, setNewName] = useState('')
+  const [editingTag, setEditingTag] = useState<string | null>(null)
+  const [nameDraft, setNameDraft] = useState('')
+  const [busyTag, setBusyTag] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  async function submitCreate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setBusyTag('__new__')
+    try {
+      await onCreate(newName)
+      setNewName('')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The tag could not be added.')
+    } finally {
+      setBusyTag(null)
+    }
+  }
+
+  async function submitRename(event: FormEvent<HTMLFormElement>, currentName: string) {
+    event.preventDefault()
+    setError('')
+    setBusyTag(currentName)
+    try {
+      await onRename(currentName, nameDraft)
+      setEditingTag(null)
+      setNameDraft('')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The tag could not be renamed.')
+    } finally {
+      setBusyTag(null)
+    }
+  }
+
+  async function confirmDelete(name: string) {
+    const affectedItems = items.filter((item) =>
+      item.tags.some((tag) => normalizeTagName(tag) === normalizeTagName(name))
+    )
+    const productList = affectedItems.length
+      ? `${affectedItems.slice(0, 8).map((item) => `• ${item.name}`).join('\n')}${affectedItems.length > 8 ? `\n• and ${affectedItems.length - 8} more` : ''}`
+      : 'No products currently use this tag.'
+    const confirmed = window.confirm(
+      `Delete the tag “${name}” from ${affectedItems.length} ${affectedItems.length === 1 ? 'product' : 'products'}?\n\n${productList}\n\nProducts will be kept; only this tag will be removed.`
+    )
+    if (!confirmed) return
+
+    setError('')
+    setBusyTag(name)
+    try {
+      await onDelete(name)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The tag could not be deleted.')
+    } finally {
+      setBusyTag(null)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end justify-center bg-ink/25 sm:items-center sm:p-5" role="dialog" aria-modal="true" aria-labelledby="tag-management-title">
+      <section className="max-h-[92vh] w-full max-w-2xl overflow-y-auto border border-line bg-paper p-5 safe-area-bottom sm:p-8">
+        <div className="mb-6 flex items-start justify-between gap-5">
+          <div>
+            <p className="mb-2 text-[9px] uppercase tracking-[0.17em] text-muted">Catalog taxonomy</p>
+            <h2 id="tag-management-title" className="font-editorial text-4xl">Manage tags</h2>
+            <p className="mt-2 text-xs leading-5 text-muted">Renaming updates product tags. Deleting a tag removes it from affected products, but keeps the products.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close tag manager" className="rounded-full p-2 hover:bg-surface"><X size={19} /></button>
+        </div>
+
+        {error && <p role="alert" className="mb-4 border border-line bg-surface px-4 py-3 text-sm">{error}</p>}
+
+        <form onSubmit={(event) => void submitCreate(event)} className="mb-5 flex gap-2">
+          <input required value={newName} disabled={Boolean(busyTag)} onChange={(event) => setNewName(event.target.value)} aria-label="New tag name" placeholder="Add a tag" className="min-w-0 flex-1 border border-line bg-paper px-3 py-2 text-sm" />
+          <button type="submit" disabled={Boolean(busyTag)} className="inline-flex items-center gap-2 bg-ink px-4 py-2 text-[9px] uppercase tracking-[0.12em] text-paper disabled:opacity-50"><Plus size={13} /> Add tag</button>
+        </form>
+
+        {tags.length ? (
+          <ul className="divide-y divide-line border-y border-line">
+            {tags.map((tag) => {
+              const productCount = items.filter((item) =>
+                item.tags.some((itemTag) => normalizeTagName(itemTag) === normalizeTagName(tag))
+              ).length
+              const isEditing = editingTag === tag
+              const isBusy = busyTag === tag
+              return (
+                <li key={tag} className="py-4">
+                  {isEditing ? (
+                    <form onSubmit={(event) => void submitRename(event, tag)} className="flex flex-wrap gap-2">
+                      <input autoFocus required value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} aria-label={`New name for ${tag}`} className="min-w-0 flex-1 border border-line bg-paper px-3 py-2 text-sm" />
+                      <button type="submit" disabled={isBusy} className="bg-ink px-3 py-2 text-[9px] uppercase tracking-[0.12em] text-paper disabled:opacity-50">{isBusy ? 'Saving…' : 'Save name'}</button>
+                      <button type="button" onClick={() => { setEditingTag(null); setNameDraft('') }} className="border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em]">Cancel</button>
+                    </form>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-editorial text-2xl">{tag}</h3>
+                        <p className="mt-1 text-[9px] uppercase tracking-[0.12em] text-muted">{productCount} {productCount === 1 ? 'product' : 'products'}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button type="button" disabled={Boolean(busyTag)} onClick={() => { setEditingTag(tag); setNameDraft(tag); setError('') }} className="inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] hover:bg-surface disabled:opacity-50"><Pencil size={13} /> Rename</button>
+                        <button type="button" disabled={Boolean(busyTag)} onClick={() => void confirmDelete(tag)} className="inline-flex items-center gap-2 border border-line px-3 py-2 text-[9px] uppercase tracking-[0.12em] text-muted hover:bg-surface disabled:opacity-50"><Trash2 size={13} /> Delete</button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="border border-dashed border-line px-5 py-8 text-center text-sm text-muted">Add a tag here or create one while editing an item.</p>
+        )}
+      </section>
+    </div>
+  )
+}

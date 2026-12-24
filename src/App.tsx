@@ -6,6 +6,7 @@ import { AssistantDrawer } from './components/AssistantDrawer'
 import { BrandPage } from './components/BrandPage'
 import { BrandManagementModal } from './components/BrandManagementModal'
 import { DepartmentManagementModal } from './components/DepartmentManagementModal'
+import { TagManagementModal } from './components/TagManagementModal'
 import { MagazineSpreadView } from './components/MagazineSpreadView'
 import { MagazineToolbar } from './components/MagazineToolbar'
 import { OwnedItemsPage } from './components/OwnedItemsPage'
@@ -17,7 +18,7 @@ import { CatalogProvider } from './context/CatalogProvider'
 import { useCatalog } from './context/useCatalog'
 import { editorialSpreads } from './data/editorialSpreads'
 import { getRecommendations, getSameBrandItems } from './services/aiService'
-import { uniqueTags } from './services/tagSuggestionService'
+import { normalizeTagName } from './services/tagSuggestionService'
 import { defaultDepartments, type CatalogItem, type EditorialArticle, type ItemInteractionStatus } from './types/catalog'
 
 interface SharedLink {
@@ -54,9 +55,10 @@ function getAutoSyncConnectionKey(apiKey: string, databaseId: string, parentPage
 
 function MagazineApp() {
   const {
-    items, brands, departments, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
+    items, brands, departments, tags, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
     saveSettings, saveItem, deleteItem: deleteCatalogItem, saveArticle, markBrandSeen, createBrand, renameBrand, deleteBrand: deleteCatalogBrand,
-    createDepartment, renameDepartment, deleteDepartment: deleteCatalogDepartment, setActiveSpreadIndex, setGestureMode,
+    createDepartment, renameDepartment, deleteDepartment: deleteCatalogDepartment, createTag, renameTag, deleteTag,
+    setActiveSpreadIndex, setGestureMode,
     syncWithNotion, resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   } = useCatalog()
 
@@ -64,6 +66,7 @@ function MagazineApp() {
   const [contentsOpen, setContentsOpen] = useState(false)
   const [brandManagementOpen, setBrandManagementOpen] = useState(false)
   const [departmentManagementOpen, setDepartmentManagementOpen] = useState(false)
+  const [tagManagementOpen, setTagManagementOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [addLinkOpen, setAddLinkOpen] = useState(Boolean(sharedLink.url || sharedLink.title || sharedLink.text))
   const [assistantOpen, setAssistantOpen] = useState(false)
@@ -126,10 +129,7 @@ function MagazineApp() {
     }),
     [brands]
   )
-  const existingTags = useMemo(
-    () => uniqueTags(items.flatMap((item) => item.tags)).sort((a, b) => a.localeCompare(b)),
-    [items]
-  )
+  const existingTags = tags
   const currentBrand = activeBrand ? prioritizedBrands.find((brand) => brand.brandName === activeBrand) : undefined
   const brandItems = useMemo(
     () => activeBrand ? items.filter((item) => item.brand === activeBrand && item.ownership !== 'owned') : [],
@@ -247,7 +247,7 @@ function MagazineApp() {
     function handleKey(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return
-      if (contentsOpen || brandManagementOpen || departmentManagementOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
+      if (contentsOpen || brandManagementOpen || departmentManagementOpen || tagManagementOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
       if (event.key === 'ArrowLeft' && !weeklyFeedOpen && selectedSpreadIndex === 0) {
         event.preventDefault()
         setWeeklyFeedOpen(true)
@@ -266,7 +266,7 @@ function MagazineApp() {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [
-    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, brandManagementOpen, departmentManagementOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
+    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, brandManagementOpen, departmentManagementOpen, tagManagementOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
     selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
   ])
 
@@ -317,6 +317,11 @@ function MagazineApp() {
     setDepartmentManagementOpen(true)
   }
 
+  function openTagManagement() {
+    setContentsOpen(false)
+    setTagManagementOpen(true)
+  }
+
   async function handleDeleteBrand(brandName: string) {
     await deleteCatalogBrand(brandName)
     if (activeBrand === brandName) setActiveBrand(null)
@@ -333,7 +338,14 @@ function MagazineApp() {
     } else if (oldIndex >= 0 && selectedSpreadIndex > oldIndex) {
       setActiveSpreadIndex(selectedSpreadIndex - 1)
     }
+
     setStatusMessage(`Department “${department}” was deleted.`)
+  }
+
+  async function handleDeleteTag(tag: string) {
+    const affectedCount = items.filter((item) => item.tags.some((itemTag) => normalizeTagName(itemTag) === normalizeTagName(tag))).length
+    await deleteTag(tag)
+    setStatusMessage(`Tag “${tag}” was removed from ${affectedCount} ${affectedCount === 1 ? 'product' : 'products'}.`)
   }
 
   function selectOwnedItems() {
@@ -475,6 +487,7 @@ function MagazineApp() {
         onSelectOwnedItems={selectOwnedItems}
         onManageBrands={openBrandManagement}
         onManageDepartments={openDepartmentManagement}
+        onManageTags={openTagManagement}
         onSelectBrand={selectBrand}
       />
       {brandManagementOpen && (
@@ -511,6 +524,16 @@ function MagazineApp() {
             if (nextIndex >= 0 && selectedSpreadIndex < departments.length) setActiveSpreadIndex(nextIndex)
           }}
           onDelete={handleDeleteDepartment}
+        />
+      )}
+      {tagManagementOpen && (
+        <TagManagementModal
+          tags={tags}
+          items={items}
+          onClose={() => setTagManagementOpen(false)}
+          onCreate={createTag}
+          onRename={renameTag}
+          onDelete={handleDeleteTag}
         />
       )}
       {settingsOpen && (

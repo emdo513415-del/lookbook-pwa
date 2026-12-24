@@ -5,6 +5,7 @@ export interface CatalogContextValue {
   items: CatalogItem[]
   brands: BrandMeta[]
   departments: ProductDepartment[]
+  tags: string[]
   articles: EditorialArticle[]
   settings: AppSettings
   loading: boolean
@@ -21,6 +22,9 @@ export interface CatalogContextValue {
   createDepartment: (name: ProductDepartment) => Promise<void>
   renameDepartment: (currentName: ProductDepartment, nextName: ProductDepartment) => Promise<void>
   deleteDepartment: (name: ProductDepartment) => Promise<void>
+  createTag: (name: string) => Promise<void>
+  renameTag: (currentName: string, nextName: string) => Promise<void>
+  deleteTag: (name: string) => Promise<void>
   createBrand: (brandName: string) => Promise<void>
   renameBrand: (currentName: string, nextName: string) => Promise<void>
   deleteBrand: (brandName: string) => Promise<void>

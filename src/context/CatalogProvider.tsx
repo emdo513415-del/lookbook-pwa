@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildr
 import { CatalogContext, type CatalogContextValue } from './catalogContext'
 import { catalogDb, readAppSettings, writeAppSettings } from '../db/catalogDb'
 import { archiveNotionPage, syncNotion } from '../services/notionSyncService'
+import { normalizeTagName, uniqueTags } from '../services/tagSuggestionService'
 import { createUUID } from '../utils/createUUID'
 import { defaultDepartments, defaultSettings, type AppSettings, type BrandMeta, type CatalogItem, type EditorialArticle, type ProductDepartment } from '../types/catalog'
 
@@ -13,6 +14,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
   const [items, setItems] = useState<CatalogItem[]>([])
   const [brands, setBrands] = useState<BrandMeta[]>([])
   const [departments, setDepartments] = useState<ProductDepartment[]>([])
+  const [tags, setTags] = useState<string[]>([])
   const [articles, setArticles] = useState<EditorialArticle[]>([])
   const [settings, setSettings] = useState<AppSettings>(defaultSettings)
   const [loading, setLoading] = useState(true)
@@ -23,12 +25,13 @@ export function CatalogProvider({ children }: PropsWithChildren) {
 
   const refresh = useCallback(async () => {
     try {
-      const [nextItems, nextBrands, nextArticles, nextSettings, savedDepartments] = await Promise.all([
+      const [nextItems, nextBrands, nextArticles, nextSettings, savedDepartments, savedTags] = await Promise.all([
         catalogDb.catalogItems.toArray(),
         catalogDb.brandMeta.toArray(),
         catalogDb.articles.toArray(),
         readAppSettings(),
-        catalogDb.departments.toArray()
+        catalogDb.departments.toArray(),
+        catalogDb.tags.toArray()
       ])
       const departmentNames = new Set(savedDepartments.map((department) => department.name))
       if (!savedDepartments.length) {
@@ -39,6 +42,16 @@ export function CatalogProvider({ children }: PropsWithChildren) {
       if (departmentNames.size !== savedDepartments.length) {
         await catalogDb.departments.bulkPut([...departmentNames].map((name) => ({ name })))
       }
+      const tagNames = new Map(savedTags.map((tag) => [normalizeTagName(tag.name), tag.name]))
+      for (const item of nextItems) {
+        for (const name of uniqueTags(item.tags)) {
+          const normalized = normalizeTagName(name)
+          if (!tagNames.has(normalized)) tagNames.set(normalized, name)
+        }
+      }
+      const savedTagNames = new Set(savedTags.map((tag) => tag.name))
+      const newTagNames = [...tagNames.values()].filter((name) => !savedTagNames.has(name))
+      if (newTagNames.length) await catalogDb.tags.bulkPut(newTagNames.map((name) => ({ name })))
       setItems(nextItems)
       setBrands(nextBrands)
       setDepartments([
@@ -47,6 +60,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
           .filter((department) => !defaultDepartments.includes(department))
           .sort((a, b) => a.localeCompare(b))
       ])
+      setTags([...tagNames.values()].sort((a, b) => a.localeCompare(b)))
       setArticles(nextArticles)
       setSettings(nextSettings)
       setError(null)
@@ -189,6 +203,73 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     await catalogDb.transaction('rw', catalogDb.departments, catalogDb.relatedArticleCache, async () => {
       await catalogDb.departments.delete(name)
       await catalogDb.relatedArticleCache.delete(name)
+    })
+    await refresh()
+  }, [refresh])
+
+  const createTag = useCallback(async (name: string) => {
+    const trimmedName = name.trim()
+    if (!trimmedName) throw new Error('Enter a tag name.')
+    const normalized = normalizeTagName(trimmedName)
+    if (!normalized) throw new Error('Enter a tag with at least one letter or number.')
+    const existing = await catalogDb.tags.toArray()
+    if (existing.some((tag) => normalizeTagName(tag.name) === normalized)) {
+      throw new Error(`“${trimmedName}” already exists.`)
+    }
+    await catalogDb.tags.add({ name: trimmedName })
+    await refresh()
+  }, [refresh])
+
+  const renameTag = useCallback(async (currentName: string, nextName: string) => {
+    const trimmedName = nextName.trim()
+    if (!trimmedName) throw new Error('Enter a tag name.')
+    const normalized = normalizeTagName(trimmedName)
+    if (!normalized) throw new Error('Enter a tag with at least one letter or number.')
+    if (trimmedName === currentName) return
+    const existing = await catalogDb.tags.toArray()
+    if (existing.some((tag) =>
+      tag.name !== currentName && normalizeTagName(tag.name) === normalized
+    )) {
+      throw new Error(`“${trimmedName}” already exists.`)
+    }
+
+    await catalogDb.transaction('rw', catalogDb.tags, catalogDb.catalogItems, catalogDb.notionLinks, async () => {
+      const record = await catalogDb.tags.get(currentName)
+      if (!record) throw new Error(`“${currentName}” no longer exists.`)
+      const affectedItems = (await catalogDb.catalogItems.toArray()).filter((item) =>
+        item.tags.some((tag) => normalizeTagName(tag) === normalizeTagName(currentName))
+      )
+      const updatedAt = new Date().toISOString()
+      for (const item of affectedItems) {
+        const nextTags = uniqueTags(item.tags.map((tag) =>
+          normalizeTagName(tag) === normalizeTagName(currentName) ? trimmedName : tag
+        ))
+        await catalogDb.catalogItems.put({ ...item, tags: nextTags })
+        const link = await catalogDb.notionLinks.get(item.id)
+        if (link) await catalogDb.notionLinks.put({ ...link, localUpdatedAt: updatedAt })
+      }
+      await catalogDb.tags.delete(currentName)
+      await catalogDb.tags.put({ name: trimmedName })
+    })
+    await refresh()
+  }, [refresh])
+
+  const deleteTag = useCallback(async (name: string) => {
+    const normalized = normalizeTagName(name)
+    await catalogDb.transaction('rw', catalogDb.tags, catalogDb.catalogItems, catalogDb.notionLinks, async () => {
+      const record = await catalogDb.tags.get(name)
+      if (!record) throw new Error(`“${name}” no longer exists.`)
+      const affectedItems = (await catalogDb.catalogItems.toArray()).filter((item) =>
+        item.tags.some((tag) => normalizeTagName(tag) === normalized)
+      )
+      const updatedAt = new Date().toISOString()
+      for (const item of affectedItems) {
+        const nextTags = item.tags.filter((tag) => normalizeTagName(tag) !== normalized)
+        await catalogDb.catalogItems.put({ ...item, tags: nextTags })
+        const link = await catalogDb.notionLinks.get(item.id)
+        if (link) await catalogDb.notionLinks.put({ ...link, localUpdatedAt: updatedAt })
+      }
+      await catalogDb.tags.delete(name)
     })
     await refresh()
   }, [refresh])
@@ -341,6 +422,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     items,
     brands,
     departments,
+    tags,
     articles,
     settings,
     loading,
@@ -357,6 +439,9 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     createDepartment,
     renameDepartment,
     deleteDepartment,
+    createTag,
+    renameTag,
+    deleteTag,
     createBrand,
     renameBrand,
     deleteBrand,
@@ -368,9 +453,10 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     seedSampleData,
     removeSampleData
   }), [
-    items, brands, departments, articles, settings, loading, error, activeSpreadIndex, gestureMode,
+    items, brands, departments, tags, articles, settings, loading, error, activeSpreadIndex, gestureMode,
     refresh, saveSettings, saveItem, deleteItem, saveArticle, markBrandSeen, syncWithNotion,
     createBrand, renameBrand, deleteBrand, createDepartment, renameDepartment, deleteDepartment,
+    createTag, renameTag, deleteTag,
     resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   ])
 

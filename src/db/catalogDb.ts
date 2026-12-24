@@ -9,6 +9,7 @@ import type {
   RecommendationHistory,
   RelatedArticleCache,
   SettingsRecord,
+  TagRecord,
   WeeklyFeedRecord
 } from '../types/catalog'
 import { defaultSettings } from '../types/catalog'
@@ -23,6 +24,7 @@ class LookbookDatabase extends Dexie {
   relatedArticleCache!: EntityTable<RelatedArticleCache, 'department'>
   weeklyFeed!: EntityTable<WeeklyFeedRecord, 'key'>
   departments!: EntityTable<DepartmentRecord, 'name'>
+  tags!: EntityTable<TagRecord, 'name'>
 
   constructor() {
     super('forme-lookbook')
@@ -63,6 +65,18 @@ class LookbookDatabase extends Dexie {
       weeklyFeed: 'key',
       relatedArticleCache: 'department',
       departments: 'name'
+    })
+    this.version(6).stores({
+      catalogItems: 'id, department, brand, status, addedDate, url, *tags',
+      brandMeta: 'brandName, lastSeenAt',
+      articles: 'id, department, addedDate',
+      settings: 'key',
+      notionLinks: 'catalogItemId, notionPageId',
+      recommendationHistory: 'id, createdAt',
+      weeklyFeed: 'key',
+      relatedArticleCache: 'department',
+      departments: 'name',
+      tags: 'name'
     })
   }
 }

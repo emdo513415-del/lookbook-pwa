@@ -47,6 +47,10 @@ export interface DepartmentRecord {
   name: ProductDepartment
 }
 
+export interface TagRecord {
+  name: string
+}
+
 export interface EditorialArticle {
   id: string
   title: string
