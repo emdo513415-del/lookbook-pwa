@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { X } from 'lucide-react'
 import { summarizeArticle, summarizeProductPage } from '../services/aiService'
-import { convertToUSD, formatCurrency } from '../services/exchangeRateService'
+import { convertToUSD, formatCurrency, parseCurrencyAmount } from '../services/exchangeRateService'
 import { fetchProductMetadata } from '../services/productMetadataService'
 import { createUUID } from '../utils/createUUID'
 import { departments, ProductDepartment, type AppSettings, type CatalogItem, type EditorialArticle } from '../types/catalog'
@@ -40,6 +40,8 @@ export function AddLinkModal({
   const [department, setDepartment] = useState(existingArticle?.department ?? ProductDepartment.Wardrobe)
   const [imageURL, setImageURL] = useState('')
   const [price, setPrice] = useState('')
+  const [listedPrice, setListedPrice] = useState('')
+  const [listedCurrency, setListedCurrency] = useState('USD')
   const [sourcePrice, setSourcePrice] = useState('')
   const [sourceCurrency, setSourceCurrency] = useState('')
   const [exchangeRate, setExchangeRate] = useState<number>()
@@ -53,12 +55,56 @@ export function AddLinkModal({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [autofilling, setAutofilling] = useState(false)
+  const [convertingPrice, setConvertingPrice] = useState(false)
+  const [priceError, setPriceError] = useState('')
   const metadataRequestId = useRef(0)
-  const enteredProductFields = useRef({ price, imageURL })
+  const enteredProductFields = useRef({ price: listedPrice, imageURL })
 
   useEffect(() => {
-    enteredProductFields.current = { price, imageURL }
-  }, [imageURL, price])
+    enteredProductFields.current = { price: listedPrice, imageURL }
+  }, [imageURL, listedPrice])
+
+  useEffect(() => {
+    const parsed = parseCurrencyAmount(listedPrice, listedCurrency)
+    if (!parsed) {
+      setPrice('')
+      setSourcePrice('')
+      setSourceCurrency('')
+      setExchangeRate(undefined)
+      setExchangeRateDate('')
+      setPriceError('')
+      setConvertingPrice(false)
+      return
+    }
+
+    let active = true
+    setConvertingPrice(true)
+    setPriceError('')
+    const timeout = window.setTimeout(() => {
+      void convertToUSD(parsed.amount, parsed.currency)
+        .then((conversion) => {
+          if (!active) return
+          setPrice(String(conversion.amount))
+          setSourcePrice(parsed.currency === 'USD' ? '' : String(parsed.amount))
+          setSourceCurrency(parsed.currency === 'USD' ? '' : parsed.currency)
+          setExchangeRate(parsed.currency === 'USD' ? undefined : conversion.rate)
+          setExchangeRateDate(parsed.currency === 'USD' ? '' : conversion.date)
+        })
+        .catch((caught: unknown) => {
+          if (!active) return
+          setPrice('')
+          setPriceError(caught instanceof Error ? caught.message : 'Could not convert this price to USD.')
+        })
+        .finally(() => {
+          if (active) setConvertingPrice(false)
+        })
+    }, 350)
+
+    return () => {
+      active = false
+      window.clearTimeout(timeout)
+    }
+  }, [listedCurrency, listedPrice])
 
   const autofillProduct = useCallback(async () => {
     const requestId = ++metadataRequestId.current
@@ -71,10 +117,6 @@ export function AddLinkModal({
     }
 
     setAutofilling(true)
-    setSourcePrice('')
-    setSourceCurrency('')
-    setExchangeRate(undefined)
-    setExchangeRateDate('')
     try {
       const metadata = await fetchProductMetadata(parsedUrl.toString())
       if (requestId !== metadataRequestId.current) return
@@ -86,28 +128,11 @@ export function AddLinkModal({
       if (metadata.imageURL) setImageURL((current) => current || metadata.imageURL!)
       if (metadata.tags?.length) setTags((current) => current || metadata.tags!.join(', '))
 
-      const sourceCurrency = metadata.priceCurrency?.trim().toUpperCase() ?? ''
-      let usdPrice: number | undefined
-      let conversionMessage = ''
-      if (metadata.price !== undefined && sourceCurrency === 'USD') {
-        usdPrice = metadata.price
-      } else if (metadata.price !== undefined && /^[A-Z]{3}$/.test(sourceCurrency)) {
-        setSourcePrice(String(metadata.price))
-        setSourceCurrency(sourceCurrency)
-        try {
-          const conversion = await convertToUSD(metadata.price, sourceCurrency)
-          if (requestId !== metadataRequestId.current) return
-          usdPrice = conversion.amount
-          setExchangeRate(conversion.rate)
-          setExchangeRateDate(conversion.date)
-          conversionMessage = `${formatCurrency(metadata.price, sourceCurrency)} converts to ${formatCurrency(conversion.amount, 'USD')} at the ${conversion.date} rate.`
-        } catch (caught) {
-          if (requestId !== metadataRequestId.current) return
-          const reason = caught instanceof Error ? caught.message : 'Exchange-rate lookup failed.'
-          conversionMessage = `${formatCurrency(metadata.price, sourceCurrency)} is listed, but USD conversion is unavailable (${reason}). Enter the USD price manually.`
-        }
+      if (metadata.price !== undefined) {
+        const currency = metadata.priceCurrency?.trim().toUpperCase() || 'USD'
+        setListedCurrency(currency)
+        setListedPrice(String(metadata.price))
       }
-      if (usdPrice !== undefined) setPrice((current) => current || String(usdPrice))
 
       const summary = metadata.pageText || metadata.description
         ? await summarizeProductPage(settings, metadata)
@@ -120,19 +145,19 @@ export function AddLinkModal({
         metadata.title && 'name',
         metadata.brand && 'brand',
         metadata.imageURL && 'image',
-        usdPrice !== undefined && 'USD price',
+        metadata.price !== undefined && 'listed price',
         metadata.tags?.length && 'tags',
         summary?.value && 'short description'
       ].filter(Boolean)
       const hasImage = Boolean(enteredProductFields.current.imageURL || metadata.imageURL)
-      const hasPrice = Boolean(enteredProductFields.current.price || usdPrice !== undefined)
+      const hasPrice = Boolean(enteredProductFields.current.price || metadata.price !== undefined)
       const missing = [
         !hasImage && 'Add the image URL manually.',
-        !hasPrice && 'Enter the price in USD manually.'
+        !hasPrice && 'Enter the listed price and currency manually.'
       ].filter(Boolean)
       setNotice([
         found.length ? `Found ${found.join(', ')}.` : 'No product metadata was found.',
-        conversionMessage,
+        metadata.price !== undefined ? `Listed price detected in ${metadata.priceCurrency?.toUpperCase() || 'USD'}; converting to USD.` : '',
         summary?.source === 'model' ? 'Short description generated by AI.' : summary ? 'Short description generated from available page text.' : 'No page description was available.',
         summary?.note ? `AI service note: ${summary.note}` : '',
         ...missing,
@@ -141,7 +166,7 @@ export function AddLinkModal({
     } catch (caught) {
       if (requestId !== metadataRequestId.current) return
       const message = caught instanceof Error ? caught.message : 'Could not read product details from this link.'
-      setError(`${message} Enter the image URL and price in USD manually if they are missing.`)
+      setError(`${message} Enter the image URL and listed price with its currency manually if they are missing.`)
     } finally {
       if (requestId === metadataRequestId.current) setAutofilling(false)
     }
@@ -174,29 +199,38 @@ export function AddLinkModal({
     try {
       const addedDate = new Date().toISOString()
       if (kind === 'product') {
-        const parsedPrice = Number(price)
+        const listed = parseCurrencyAmount(listedPrice, listedCurrency)
         const parsedImageURL = isHttpUrl(imageURL.trim())
-        if (!price.trim() || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
-          setError('Enter the product price in USD before saving.')
+        if (!listed) {
+          setError('Enter a valid listed price. Add a currency code or symbol, or use the default USD.')
+          return
+        }
+        if (convertingPrice) {
+          setError('Wait for the price conversion to finish.')
+          return
+        }
+        if (priceError) {
+          setError(`Could not convert this price to USD: ${priceError}`)
           return
         }
         if (!parsedImageURL) {
           setError('Enter a valid direct image URL before saving.')
           return
         }
+        const conversion = await convertToUSD(listed.amount, listed.currency)
         await onSaveItem({
           id: createUUID(),
           name: title.trim(),
           brand: brand.trim() || parsedUrl.hostname.replace(/^www\./, ''),
           department,
           imageURL: parsedImageURL.toString(),
-          price: parsedPrice,
+          price: conversion.amount,
           ...(description.trim() ? { description: description.trim().split(/\s+/).slice(0, 50).join(' ') } : {}),
-          ...(sourcePrice.trim() && sourceCurrency ? {
-            sourcePrice: Number(sourcePrice),
-            sourceCurrency,
-            exchangeRate,
-            exchangeRateDate: exchangeRateDate || undefined
+          ...(listed.currency !== 'USD' ? {
+            sourcePrice: listed.amount,
+            sourceCurrency: listed.currency,
+            exchangeRate: conversion.rate,
+            exchangeRateDate: conversion.date
           } : {}),
           tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
           status: 'neutral',
@@ -247,7 +281,7 @@ export function AddLinkModal({
           <button onClick={onClose} aria-label="Close add link" className="rounded-full p-2 hover:bg-surface"><X size={19} /></button>
         </div>
         <p className="mt-4 text-[10px] leading-5 text-muted">{kind === 'product'
-          ? 'Product details are looked up automatically when a valid link is entered. Confirm the price in USD and image URL; enter either manually if the source does not provide it.'
+          ? 'Product details are looked up automatically when a valid link is entered. Prices are converted to USD; enter a currency symbol or code for manual prices (USD by default).'
           : 'Edit this previously saved article. New related coverage is discovered automatically from the products shown on each page.'}</p>
         <form onSubmit={submit} className="mt-5 space-y-4">
           <div>
@@ -286,16 +320,25 @@ export function AddLinkModal({
                   <input id="product-image" type="url" required value={imageURL} onChange={(event) => setImageURL(event.target.value)} placeholder="Paste the direct image URL if not found" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
                 </div>
                 <div>
-                  <label htmlFor="product-price" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Price in USD · required</label>
-                  <input id="product-price" type="number" required min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Enter USD price if not found" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                  <label htmlFor="product-price" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Listed price · required</label>
+                  <input id="product-price" type="text" inputMode="decimal" required value={listedPrice} onChange={(event) => {
+                    setListedPrice(event.target.value)
+                    const parsed = parseCurrencyAmount(event.target.value, listedCurrency)
+                    if (parsed && parsed.currency !== listedCurrency) setListedCurrency(parsed.currency)
+                  }} placeholder="e.g. $24.00 or 24 EUR" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                  <label htmlFor="product-currency" className="sr-only">Currency code</label>
+                  <input id="product-currency" type="text" maxLength={3} value={listedCurrency} onChange={(event) => setListedCurrency(event.target.value.toUpperCase())} aria-label="Price currency code" placeholder="USD" className="mt-2 w-24 border border-line bg-paper px-3 py-2 text-xs uppercase" />
+                  {convertingPrice && <p role="status" className="mt-2 text-[10px] text-muted">Converting to USD…</p>}
+                  {priceError && <p role="alert" className="mt-2 text-[10px] text-muted">{priceError}</p>}
                   {sourcePrice && sourceCurrency && (
                     <p className="mt-2 text-[10px] leading-5 text-muted">
                       Listed: {formatCurrency(Number(sourcePrice), sourceCurrency)}
                       {exchangeRate !== undefined && price
                         ? ` · ${formatCurrency(Number(price), 'USD')} at ${exchangeRate.toFixed(4)} USD/${sourceCurrency} (${exchangeRateDate})`
-                        : ' · Enter the USD conversion manually'}
+                        : ''}
                     </p>
                   )}
+                  {listedPrice && listedCurrency === 'USD' && price && <p className="mt-2 text-[10px] text-muted">Converted price: {formatCurrency(Number(price), 'USD')}</p>}
                 </div>
               </div>
               <div>

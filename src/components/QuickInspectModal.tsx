@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Bookmark, CircleSlash, ExternalLink, Heart, Sparkles, X } from 'lucide-react'
 import { departments, ProductDepartment, type CatalogItem, type ItemInteractionStatus, type ItemOwnership } from '../types/catalog'
-import { formatCurrency } from '../services/exchangeRateService'
+import { convertToUSD, formatCurrency, parseCurrencyAmount } from '../services/exchangeRateService'
 
 interface QuickInspectModalProps {
   item: CatalogItem
@@ -35,8 +35,11 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
   const [department, setDepartment] = useState<ProductDepartment>(item.department)
   const [imageURL, setImageURL] = useState(item.imageURL)
   const [price, setPrice] = useState(item.price === null ? '' : String(item.price))
-  const [sourcePrice, setSourcePrice] = useState(item.sourcePrice === undefined ? '' : String(item.sourcePrice))
-  const [sourceCurrency, setSourceCurrency] = useState(item.sourceCurrency ?? '')
+  const [listedPrice, setListedPrice] = useState(item.sourcePrice === undefined ? String(item.price ?? '') : String(item.sourcePrice))
+  const [listedCurrency, setListedCurrency] = useState(item.sourceCurrency ?? 'USD')
+  const [conversionRate, setConversionRate] = useState(item.exchangeRate)
+  const [conversionDate, setConversionDate] = useState(item.exchangeRateDate ?? '')
+  const [convertingPrice, setConvertingPrice] = useState(false)
   const [tags, setTags] = useState(item.tags.join(', '))
   const [description, setDescription] = useState(item.description ?? '')
   const [notes, setNotes] = useState(item.notesAndSpecs)
@@ -53,8 +56,10 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
     setDepartment(item.department)
     setImageURL(item.imageURL)
     setPrice(item.price === null ? '' : String(item.price))
-    setSourcePrice(item.sourcePrice === undefined ? '' : String(item.sourcePrice))
-    setSourceCurrency(item.sourceCurrency ?? '')
+    setListedPrice(item.sourcePrice === undefined ? String(item.price ?? '') : String(item.sourcePrice))
+    setListedCurrency(item.sourceCurrency ?? 'USD')
+    setConversionRate(item.exchangeRate)
+    setConversionDate(item.exchangeRateDate ?? '')
     setTags(item.tags.join(', '))
     setDescription(item.description ?? '')
     setNotes(item.notesAndSpecs)
@@ -65,6 +70,43 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
     setError('')
   }, [item])
 
+  useEffect(() => {
+    const listed = parseCurrencyAmount(listedPrice, listedCurrency)
+    if (!listed) {
+      setPrice('')
+      setConversionRate(undefined)
+      setConversionDate('')
+      setConvertingPrice(false)
+      return
+    }
+
+    let active = true
+    setConvertingPrice(true)
+    setError('')
+    const timeout = window.setTimeout(() => {
+      void convertToUSD(listed.amount, listed.currency)
+        .then((conversion) => {
+          if (!active) return
+          setPrice(String(conversion.amount))
+          setConversionRate(listed.currency === 'USD' ? undefined : conversion.rate)
+          setConversionDate(listed.currency === 'USD' ? '' : conversion.date)
+        })
+        .catch((caught: unknown) => {
+          if (!active) return
+          setPrice('')
+          setError(caught instanceof Error ? caught.message : 'Could not convert this price to USD.')
+        })
+        .finally(() => {
+          if (active) setConvertingPrice(false)
+        })
+    }, 350)
+
+    return () => {
+      active = false
+      window.clearTimeout(timeout)
+    }
+  }, [listedCurrency, listedPrice])
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
@@ -72,42 +114,36 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
       setError('Disliked items are deleted instead of saved. Use “Dislike & delete” to remove this item.')
       return
     }
-    const parsedPrice = Number(price)
+    const listed = parseCurrencyAmount(listedPrice, listedCurrency)
     const parsedImageURL = isHttpURL(imageURL.trim())
-    const parsedSourcePrice = sourcePrice.trim() ? Number(sourcePrice) : undefined
     const parsedURL = isHttpURL(url.trim())
     if (!name.trim() || !brand.trim() || !addedDate) {
       setError('Enter an item name, brand, and added date.')
       return
     }
-    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
-      setError('Enter the current item price in USD.')
+    if (!listed) {
+      setError('Enter a valid listed price. Add a currency code or symbol, or use the default USD.')
       return
     }
     if (!parsedImageURL || !parsedURL) {
       setError('Enter valid http or https links for the image and source page.')
       return
     }
-    if ((sourcePrice.trim() || sourceCurrency.trim()) && (parsedSourcePrice === undefined || !Number.isFinite(parsedSourcePrice) || parsedSourcePrice < 0 || !/^[A-Z]{3}$/.test(sourceCurrency))) {
-      setError('Enter a non-negative listed price and a three-letter currency code, or clear both fields.')
-      return
-    }
-
     setSaving(true)
     try {
-      const sourceUnchanged = parsedSourcePrice === item.sourcePrice && sourceCurrency === item.sourceCurrency
+      const conversion = await convertToUSD(listed.amount, listed.currency)
       await onSave({
         ...item,
         name: name.trim(),
         brand: brand.trim(),
         department,
         imageURL: parsedImageURL.toString(),
-        price: parsedPrice,
-        ...(parsedSourcePrice !== undefined && sourceCurrency ? {
-          sourcePrice: parsedSourcePrice,
-          sourceCurrency,
-          exchangeRate: sourceUnchanged ? item.exchangeRate : undefined,
-          exchangeRateDate: sourceUnchanged ? item.exchangeRateDate : undefined
+        price: conversion.amount,
+        ...(listed.currency !== 'USD' ? {
+          sourcePrice: listed.amount,
+          sourceCurrency: listed.currency,
+          exchangeRate: conversion.rate,
+          exchangeRateDate: conversion.date
         } : { sourcePrice: undefined, sourceCurrency: undefined, exchangeRate: undefined, exchangeRateDate: undefined }),
         tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
         description: description.trim().split(/\s+/).slice(0, 50).join(' '),
@@ -197,28 +233,23 @@ export function QuickInspectModal({ item, sameBrandItems, onClose, onSave, onDel
               <label htmlFor="item-added-date" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Added date</label>
               <input id="item-added-date" type="date" required value={addedDate} onChange={(event) => setAddedDate(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="item-price-usd" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Current price · USD</label>
-                <input id="item-price-usd" type="number" required min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
-              </div>
-              <div className="grid grid-cols-[1fr_5rem] gap-2">
-                <div>
-                  <label htmlFor="item-source-price" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Listed price · optional</label>
-                  <input id="item-source-price" type="number" min="0" step="0.01" value={sourcePrice} onChange={(event) => setSourcePrice(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
-                </div>
-                <div>
-                  <label htmlFor="item-source-currency" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Currency</label>
-                  <input id="item-source-currency" maxLength={3} value={sourceCurrency} onChange={(event) => setSourceCurrency(event.target.value.toUpperCase())} placeholder="EUR" className="w-full border border-line bg-paper px-3 py-3 text-sm uppercase" />
-                </div>
-              </div>
+            <div>
+              <label htmlFor="item-listed-price" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Listed price</label>
+              <input id="item-listed-price" type="text" inputMode="decimal" required value={listedPrice} onChange={(event) => {
+                setListedPrice(event.target.value)
+                const parsed = parseCurrencyAmount(event.target.value, listedCurrency)
+                if (parsed && parsed.currency !== listedCurrency) setListedCurrency(parsed.currency)
+              }} placeholder="e.g. €89.00 or 89 EUR" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+              <label htmlFor="item-listed-currency" className="sr-only">Currency code</label>
+              <input id="item-listed-currency" maxLength={3} value={listedCurrency} onChange={(event) => setListedCurrency(event.target.value.toUpperCase())} placeholder="USD" aria-label="Price currency code" className="mt-2 w-24 border border-line bg-paper px-3 py-2 text-xs uppercase" />
+              {convertingPrice && <p role="status" className="mt-2 text-[10px] text-muted">Converting to USD…</p>}
+              {price && !convertingPrice && (
+                <p className="mt-2 text-[10px] leading-5 text-muted">
+                  Converted: {formatCurrency(Number(price), 'USD')}
+                  {conversionRate !== undefined && conversionDate && ` · rate ${conversionRate.toFixed(4)} on ${conversionDate}`}
+                </p>
+              )}
             </div>
-            {sourcePrice && sourceCurrency && (
-              <p className="text-[10px] leading-5 text-muted">
-                {formatCurrency(Number(sourcePrice), sourceCurrency)} listed · {price ? `${formatCurrency(Number(price), 'USD')} USD` : 'USD conversion not entered'}
-                {Number(sourcePrice) === item.sourcePrice && sourceCurrency === item.sourceCurrency && item.exchangeRate !== undefined && item.exchangeRateDate && ` · rate ${item.exchangeRate.toFixed(4)} on ${item.exchangeRateDate}`}
-              </p>
-            )}
             <div>
               <label htmlFor="item-tags" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Tags · comma separated</label>
               <input id="item-tags" value={tags} onChange={(event) => setTags(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />

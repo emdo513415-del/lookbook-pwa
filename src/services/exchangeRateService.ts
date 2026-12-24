@@ -12,6 +12,58 @@ interface FrankfurterResponse {
 
 const rates = new Map<string, USDConversion>()
 
+const currencySymbols: Array<[RegExp, string]> = [
+  [/^(?:C\$|CA\$)|\bCAD\b/i, 'CAD'],
+  [/^(?:A\$|AU\$)|\bAUD\b/i, 'AUD'],
+  [/^(?:NZ\$)|\bNZD\b/i, 'NZD'],
+  [/^(?:S\$)|\bSGD\b/i, 'SGD'],
+  [/^(?:HK\$)|\bHKD\b/i, 'HKD'],
+  [/^(?:R\$)|\bBRL\b/i, 'BRL'],
+  [/^(?:MX\$)|\bMXN\b/i, 'MXN'],
+  [/€|\bEUR\b/i, 'EUR'],
+  [/£|\bGBP\b/i, 'GBP'],
+  [/₹|\bINR\b/i, 'INR'],
+  [/₩|\bKRW\b/i, 'KRW'],
+  [/₽|\bRUB\b/i, 'RUB'],
+  [/₺|\bTRY\b/i, 'TRY'],
+  [/₫|\bVND\b/i, 'VND'],
+  [/₴|\bUAH\b/i, 'UAH'],
+  [/CHF/i, 'CHF'],
+  [/¥|\b(?:JPY|CNY|RMB)\b/i, 'JPY'],
+  [/\$|\bUSD\b/i, 'USD']
+]
+
+export function detectCurrency(input: string): string | undefined {
+  const currencyCode = input.match(/\b([A-Z]{3})\b/i)?.[1]?.toUpperCase()
+  return currencyCode ?? currencySymbols.find(([pattern]) => pattern.test(input))?.[1]
+}
+
+export function parseCurrencyAmount(input: string, defaultCurrency = 'USD'): { amount: number; currency: string } | null {
+  const value = input.trim()
+  if (!value) return null
+
+  const currency = detectCurrency(value) ?? defaultCurrency.trim().toUpperCase()
+  const numeric = value
+    .replace(/\b[A-Z]{3}\b/gi, '')
+    .match(/[+-]?\d[\d\s.,'’]*/)?.[0]
+    .replace(/[\s'’]/g, '')
+  if (!numeric) return null
+  if (!/\d/.test(numeric)) return null
+
+  const lastSeparator = Math.max(numeric.lastIndexOf(','), numeric.lastIndexOf('.'))
+  const decimalPart = numeric.slice(lastSeparator + 1)
+  let normalized: string
+  if (lastSeparator >= 0 && decimalPart.length > 0 && decimalPart.length <= 2) {
+    normalized = `${numeric.slice(0, lastSeparator).replace(/[.,]/g, '')}.${decimalPart}`
+  } else {
+    normalized = numeric.replace(/[.,]/g, '')
+  }
+  const amount = Number(normalized)
+  return Number.isFinite(amount) && amount >= 0 && /^[A-Z]{3}$/.test(currency)
+    ? { amount, currency }
+    : null
+}
+
 export async function convertToUSD(amount: number, currency: string): Promise<USDConversion> {
   const base = currency.trim().toUpperCase()
   if (!Number.isFinite(amount) || amount < 0) throw new Error('Enter a non-negative source price.')

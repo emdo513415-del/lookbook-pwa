@@ -1,3 +1,5 @@
+import { detectCurrency, parseCurrencyAmount } from './exchangeRateService'
+
 export interface ProductMetadata {
   title?: string
   brand?: string
@@ -28,14 +30,7 @@ function firstString(...values: unknown[]): string | undefined {
 
 function parsePrice(value: unknown): number | undefined {
   if (typeof value !== 'number' && typeof value !== 'string') return undefined
-  const raw = String(value).replace(/[^\d.,-]/g, '')
-  const lastSeparator = Math.max(raw.lastIndexOf(','), raw.lastIndexOf('.'))
-  const decimalPart = raw.slice(lastSeparator + 1)
-  const normalized = lastSeparator >= 0 && decimalPart.length > 0 && decimalPart.length <= 2
-    ? `${raw.slice(0, lastSeparator).replace(/[.,]/g, '')}.${decimalPart}`
-    : raw.replace(/[.,]/g, '')
-  const parsed = Number(normalized)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
+  return parseCurrencyAmount(String(value))?.amount
 }
 
 function productFromJsonLd(value: unknown): Record<string, unknown> | undefined {
@@ -61,9 +56,14 @@ function parseOffers(offers: unknown): { price?: number; currency?: string } {
   const offer = Array.isArray(offers) ? offers[0] : offers
   if (!offer || typeof offer !== 'object') return {}
   const record = offer as Record<string, unknown>
+  const priceValue = record.price ?? record.lowPrice
+  const parsedPrice = typeof priceValue === 'number' || typeof priceValue === 'string'
+    ? parseCurrencyAmount(String(priceValue))
+    : null
   return {
-    price: parsePrice(record.price ?? record.lowPrice),
-    currency: firstString(record.priceCurrency)
+    price: parsedPrice?.amount,
+    currency: firstString(record.priceCurrency)?.toUpperCase() ??
+      (typeof priceValue === 'string' ? detectCurrency(priceValue) : undefined)
   }
 }
 
@@ -73,6 +73,31 @@ function getMeta(document: Document, ...names: string[]): string | undefined {
     const content = element?.getAttribute('content')?.trim()
     if (content) return content
   }
+  return undefined
+}
+
+function currencyFromLocale(locale: string): string | undefined {
+  const normalized = locale.toLowerCase().replace('_', '-')
+  const region = normalized.split('-').find((part) => /^[a-z]{2}$/i.test(part))?.toUpperCase()
+  const currencyByRegion: Record<string, string> = {
+    AU: 'AUD',
+    BR: 'BRL',
+    CA: 'CAD',
+    CH: 'CHF',
+    CN: 'CNY',
+    GB: 'GBP',
+    HK: 'HKD',
+    IN: 'INR',
+    JP: 'JPY',
+    KR: 'KRW',
+    MX: 'MXN',
+    NZ: 'NZD',
+    SG: 'SGD',
+    US: 'USD'
+  }
+  if (region && currencyByRegion[region]) return currencyByRegion[region]
+  const language = normalized.split('-')[0]
+  if (['de', 'es', 'fr', 'it', 'nl', 'pt', 'fi', 'el'].includes(language)) return 'EUR'
   return undefined
 }
 
@@ -112,7 +137,21 @@ function parseHTMLMetadata(html: string, pageURL: string): ProductMetadata {
       ? firstString((brandValue as Record<string, unknown>).name)
       : undefined
   const offers = parseOffers(product?.offers)
-  const currency = offers.currency ?? getMeta(document, 'product:price:currency')
+  const priceCurrency = firstString(
+    offers.currency,
+    getMeta(document, 'product:price:currency', 'og:price:currency', 'priceCurrency', 'currency')
+  )?.toUpperCase()
+  const visiblePrice = document.querySelector('[itemprop="price"]')
+  const priceText = firstString(
+    visiblePrice?.getAttribute('content'),
+    visiblePrice?.textContent,
+    document.querySelector('[class*="price" i], [id*="price" i]')?.textContent,
+    getMeta(document, 'product:price:amount', 'og:price:amount')
+  ) ?? ''
+  const siteCurrency = priceCurrency ?? detectCurrency(priceText) ??
+    currencyFromLocale(getMeta(document, 'og:locale') ?? document.documentElement.lang ?? '')
+  const parsedVisiblePrice = parseCurrencyAmount(priceText, siteCurrency ?? 'USD')
+  const currency = siteCurrency ?? (offers.price !== undefined ? offers.currency : parsedVisiblePrice?.currency)
   const tags = [
     firstString(product?.category, getMeta(document, 'product:category')) ?? '',
     ...((getMeta(document, 'keywords') ?? '').split(','))
@@ -124,7 +163,7 @@ function parseHTMLMetadata(html: string, pageURL: string): ProductMetadata {
     title: firstString(product?.name, getMeta(document, 'og:title', 'twitter:title'), document.title),
     brand: firstString(brand, getMeta(document, 'product:brand')),
     imageURL: absoluteImageURL(product?.image, pageURL) ?? absoluteImageURL(getMeta(document, 'og:image', 'twitter:image'), pageURL),
-    price: offers.price ?? parsePrice(getMeta(document, 'product:price:amount')),
+    price: offers.price ?? parsedVisiblePrice?.amount ?? parsePrice(getMeta(document, 'product:price:amount')),
     priceCurrency: currency,
     description: firstString(product?.description, getMeta(document, 'og:description', 'description')),
     tags: [...new Set(tags)].slice(0, 12),
@@ -141,7 +180,7 @@ function parseProxyResponse(value: MetadataProxyResponse, pageURL: string): Prod
     brand: firstString(value.brand),
     imageURL: absoluteImageURL(value.imageURL, pageURL),
     price: parsePrice(value.price),
-    priceCurrency: firstString(value.priceCurrency),
+    priceCurrency: firstString(value.priceCurrency, typeof value.price === 'string' ? parseCurrencyAmount(value.price)?.currency : undefined)?.toUpperCase(),
     description: firstString(value.description),
     tags,
     pageText: firstString(value.pageText)?.slice(0, 12_000)
