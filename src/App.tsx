@@ -86,6 +86,7 @@ function MagazineApp() {
   const processedFocusSequence = useRef(0)
   const autoSyncState = useRef({ connectionKey: '', online: false, lastSyncAt: 0 })
   const syncInProgress = useRef(false)
+  const pendingSync = useRef(false)
 
   const entries = useMemo<SpreadEntry[]>(() => [
     ...departments.map((department): SpreadEntry => {
@@ -192,10 +193,13 @@ function MagazineApp() {
 
   const handleSync = useCallback(async () => {
     if (!online) {
-      setActionError('Notion sync is unavailable while offline. Your local catalog remains available.')
-      return
+      const message = 'Notion sync is unavailable while offline. Your local catalog remains available.'
+      setActionError(message)
+      return { success: false as const, message }
     }
-    if (syncInProgress.current) return
+    if (syncInProgress.current) {
+      return { success: false as const, message: 'A Notion sync is already running.' }
+    }
     syncInProgress.current = true
     autoSyncState.current = {
       connectionKey: getAutoSyncConnectionKey(settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId),
@@ -208,13 +212,44 @@ function MagazineApp() {
     try {
       const result = await syncWithNotion()
       setStatusMessage(`${result.databaseCreated ? 'Notion database created · ' : ''}Notion sync complete · ${result.pulled} pulled · ${result.pushed} pushed · ${result.removed} removed`)
+      return { success: true as const }
     } catch (caught) {
-      setActionError(displayError(caught))
+      const message = displayError(caught)
+      setActionError(message)
+      return { success: false as const, message }
     } finally {
       syncInProgress.current = false
       setSyncing(false)
     }
   }, [online, settings.notionApiKey, settings.notionDatabaseId, settings.notionParentPageId, syncWithNotion])
+
+  useEffect(() => {
+    if (syncing || !pendingSync.current) return
+    pendingSync.current = false
+    void handleSync()
+  }, [handleSync, syncing])
+
+  async function syncCatalogChanges() {
+    const hasCredentials = Boolean(settings.notionApiKey.trim())
+    const hasTarget = Boolean(settings.notionDatabaseId.trim() || settings.notionParentPageId.trim())
+    if (!hasCredentials || !hasTarget) return
+    if (!online) {
+      setStatusMessage('Changes saved locally. Notion will sync when you reconnect.')
+      return
+    }
+    if (syncInProgress.current) {
+      pendingSync.current = true
+      setStatusMessage('Changes saved locally. A Notion sync is queued.')
+      return
+    }
+    const result = await handleSync()
+    if (!result.success) throw new Error(`Changes were saved locally, but Notion sync failed: ${result.message}`)
+  }
+
+  async function saveCatalogItem(item: CatalogItem) {
+    await saveItem(item)
+    await syncCatalogChanges()
+  }
 
   useEffect(() => {
     const focusRequested = processedFocusSequence.current !== focusSequence
@@ -276,7 +311,7 @@ function MagazineApp() {
       void removeCatalogItem(item.id).catch((caught: unknown) => setActionError(displayError(caught)))
       return true
     }
-    void saveItem({ ...item, status }).catch((caught: unknown) => setActionError(displayError(caught)))
+    void saveCatalogItem({ ...item, status }).catch((caught: unknown) => setActionError(displayError(caught)))
     return true
   }
 
@@ -326,6 +361,7 @@ function MagazineApp() {
     await deleteCatalogBrand(brandName)
     if (activeBrand === brandName) setActiveBrand(null)
     setStatusMessage(`Brand “${brandName}” and its products were deleted.`)
+    await syncCatalogChanges()
   }
 
   async function handleDeleteDepartment(department: string) {
@@ -340,12 +376,14 @@ function MagazineApp() {
     }
 
     setStatusMessage(`Department “${department}” was deleted.`)
+    await syncCatalogChanges()
   }
 
   async function handleDeleteTag(tag: string) {
     const affectedCount = items.filter((item) => item.tags.some((itemTag) => normalizeTagName(itemTag) === normalizeTagName(tag))).length
     await deleteTag(tag)
     setStatusMessage(`Tag “${tag}” was removed from ${affectedCount} ${affectedCount === 1 ? 'product' : 'products'}.`)
+    await syncCatalogChanges()
   }
 
   function selectOwnedItems() {
@@ -495,10 +533,14 @@ function MagazineApp() {
           brands={prioritizedBrands}
           items={items}
           onClose={() => setBrandManagementOpen(false)}
-          onCreate={createBrand}
+          onCreate={async (name) => {
+            await createBrand(name)
+            await syncCatalogChanges()
+          }}
           onRename={async (currentName, nextName) => {
             await renameBrand(currentName, nextName)
             if (activeBrand === currentName) setActiveBrand(nextName.trim())
+            await syncCatalogChanges()
           }}
           onDelete={handleDeleteBrand}
         />
@@ -509,7 +551,10 @@ function MagazineApp() {
           items={items}
           articles={articles}
           onClose={() => setDepartmentManagementOpen(false)}
-          onCreate={createDepartment}
+          onCreate={async (name) => {
+            await createDepartment(name)
+            await syncCatalogChanges()
+          }}
           onRename={async (currentName, nextName) => {
             const activeDepartment = activeEntry.department
             const newName = nextName.trim()
@@ -522,6 +567,7 @@ function MagazineApp() {
             const activeName = activeDepartment === currentName ? newName : activeDepartment
             const nextIndex = reordered.indexOf(activeName)
             if (nextIndex >= 0 && selectedSpreadIndex < departments.length) setActiveSpreadIndex(nextIndex)
+            await syncCatalogChanges()
           }}
           onDelete={handleDeleteDepartment}
         />
@@ -531,8 +577,14 @@ function MagazineApp() {
           tags={tags}
           items={items}
           onClose={() => setTagManagementOpen(false)}
-          onCreate={createTag}
-          onRename={renameTag}
+          onCreate={async (name) => {
+            await createTag(name)
+            await syncCatalogChanges()
+          }}
+          onRename={async (currentName, nextName) => {
+            await renameTag(currentName, nextName)
+            await syncCatalogChanges()
+          }}
           onDelete={handleDeleteTag}
         />
       )}
@@ -558,7 +610,7 @@ function MagazineApp() {
           initialText={editingArticle ? undefined : sharedLink.text}
           existingArticle={editingArticle ?? undefined}
           onClose={closeAddLink}
-          onSaveItem={saveItem}
+          onSaveItem={saveCatalogItem}
           onSaveArticle={saveImportedArticle}
         />
       )}
@@ -579,7 +631,7 @@ function MagazineApp() {
           availableDepartments={departments}
           sameBrandItems={getSameBrandItems(items, selectedItem)}
           onClose={() => setSelectedItem(null)}
-          onSave={saveItem}
+          onSave={saveCatalogItem}
           onDelete={removeCatalogItem}
           onInspect={setSelectedItem}
           onBrand={(brandName) => { setSelectedItem(null); selectBrand(brandName) }}
