@@ -4,6 +4,7 @@ export interface ProductMetadata {
   title?: string
   brand?: string
   imageURL?: string
+  category?: string
   price?: number
   priceCurrency?: string
   description?: string
@@ -15,6 +16,7 @@ interface MetadataProxyResponse {
   title?: unknown
   brand?: unknown
   imageURL?: unknown
+  category?: unknown
   price?: unknown
   priceCurrency?: unknown
   description?: unknown
@@ -163,6 +165,7 @@ function parseHTMLMetadata(html: string, pageURL: string): ProductMetadata {
     title: firstString(product?.name, getMeta(document, 'og:title', 'twitter:title'), document.title),
     brand: firstString(brand, getMeta(document, 'product:brand')),
     imageURL: absoluteImageURL(product?.image, pageURL) ?? absoluteImageURL(getMeta(document, 'og:image', 'twitter:image'), pageURL),
+    category: firstString(product?.category, getMeta(document, 'product:category')),
     price: offers.price ?? parsedVisiblePrice?.amount ?? parsePrice(getMeta(document, 'product:price:amount')),
     priceCurrency: currency,
     description: firstString(product?.description, getMeta(document, 'og:description', 'description')),
@@ -179,6 +182,7 @@ function parseProxyResponse(value: MetadataProxyResponse, pageURL: string): Prod
     title: firstString(value.title),
     brand: firstString(value.brand),
     imageURL: absoluteImageURL(value.imageURL, pageURL),
+    category: firstString(value.category),
     price: parsePrice(value.price),
     priceCurrency: firstString(value.priceCurrency, typeof value.price === 'string' ? parseCurrencyAmount(value.price)?.currency : undefined)?.toUpperCase(),
     description: firstString(value.description),

@@ -5,6 +5,7 @@ import { AlternativesModal } from './components/AlternativesModal'
 import { AssistantDrawer } from './components/AssistantDrawer'
 import { BrandPage } from './components/BrandPage'
 import { BrandManagementModal } from './components/BrandManagementModal'
+import { DepartmentManagementModal } from './components/DepartmentManagementModal'
 import { MagazineSpreadView } from './components/MagazineSpreadView'
 import { MagazineToolbar } from './components/MagazineToolbar'
 import { OwnedItemsPage } from './components/OwnedItemsPage'
@@ -16,7 +17,8 @@ import { CatalogProvider } from './context/CatalogProvider'
 import { useCatalog } from './context/useCatalog'
 import { editorialSpreads } from './data/editorialSpreads'
 import { getRecommendations, getSameBrandItems } from './services/aiService'
-import type { CatalogItem, EditorialArticle, ItemInteractionStatus } from './types/catalog'
+import { uniqueTags } from './services/tagSuggestionService'
+import { defaultDepartments, type CatalogItem, type EditorialArticle, type ItemInteractionStatus } from './types/catalog'
 
 interface SharedLink {
   url: string
@@ -52,14 +54,16 @@ function getAutoSyncConnectionKey(apiKey: string, databaseId: string, parentPage
 
 function MagazineApp() {
   const {
-    items, brands, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
-    saveSettings, saveItem, deleteItem: deleteCatalogItem, saveArticle, markBrandSeen, createBrand, renameBrand, deleteBrand: deleteCatalogBrand, setActiveSpreadIndex, setGestureMode,
+    items, brands, departments, articles, settings, loading, error, clearError, activeSpreadIndex, gestureMode,
+    saveSettings, saveItem, deleteItem: deleteCatalogItem, saveArticle, markBrandSeen, createBrand, renameBrand, deleteBrand: deleteCatalogBrand,
+    createDepartment, renameDepartment, deleteDepartment: deleteCatalogDepartment, setActiveSpreadIndex, setGestureMode,
     syncWithNotion, resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   } = useCatalog()
 
   const [sharedLink] = useState(initialSharedLink)
   const [contentsOpen, setContentsOpen] = useState(false)
   const [brandManagementOpen, setBrandManagementOpen] = useState(false)
+  const [departmentManagementOpen, setDepartmentManagementOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [addLinkOpen, setAddLinkOpen] = useState(Boolean(sharedLink.url || sharedLink.title || sharedLink.text))
   const [assistantOpen, setAssistantOpen] = useState(false)
@@ -81,7 +85,17 @@ function MagazineApp() {
   const syncInProgress = useRef(false)
 
   const entries = useMemo<SpreadEntry[]>(() => [
-    ...editorialSpreads,
+    ...departments.map((department): SpreadEntry => {
+      const template = editorialSpreads.find((spread) => spread.department === department)
+      return template ?? {
+        id: `department-${department.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        department,
+        title: `The ${department} edit`,
+        eyebrow: `${department} · The journal`,
+        introduction: `A considered selection from the ${department} department.`,
+        pullQuote: `A closer look at ${department.toLocaleLowerCase()}.`
+      }
+    }),
     ...articles.map((article): SpreadEntry => ({
       id: `article-${article.id}`,
       department: article.department,
@@ -91,7 +105,7 @@ function MagazineApp() {
       pullQuote: article.keySummary,
       article
     }))
-  ], [articles])
+  ], [articles, departments])
 
   const selectedSpreadIndex = Math.min(activeSpreadIndex, Math.max(entries.length - 1, 0))
   const activeEntry: SpreadEntry = entries[selectedSpreadIndex] ?? { ...editorialSpreads[0], article: undefined }
@@ -111,6 +125,10 @@ function MagazineApp() {
       return (a.lastSeenAt ?? '').localeCompare(b.lastSeenAt ?? '') || a.brandName.localeCompare(b.brandName)
     }),
     [brands]
+  )
+  const existingTags = useMemo(
+    () => uniqueTags(items.flatMap((item) => item.tags)).sort((a, b) => a.localeCompare(b)),
+    [items]
   )
   const currentBrand = activeBrand ? prioritizedBrands.find((brand) => brand.brandName === activeBrand) : undefined
   const brandItems = useMemo(
@@ -229,7 +247,7 @@ function MagazineApp() {
     function handleKey(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return
-      if (contentsOpen || brandManagementOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
+      if (contentsOpen || brandManagementOpen || departmentManagementOpen || settingsOpen || addLinkOpen || assistantOpen || selectedItem || alternativesItem || activeBrand || ownedItemsOpen) return
       if (event.key === 'ArrowLeft' && !weeklyFeedOpen && selectedSpreadIndex === 0) {
         event.preventDefault()
         setWeeklyFeedOpen(true)
@@ -248,7 +266,7 @@ function MagazineApp() {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
   }, [
-    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, brandManagementOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
+    activeBrand, addLinkOpen, alternativesItem, assistantOpen, contentsOpen, brandManagementOpen, departmentManagementOpen, entries.length, weeklyFeedOpen, ownedItemsOpen,
     selectedItem, selectedSpreadIndex, setActiveSpreadIndex, settingsOpen
   ])
 
@@ -294,10 +312,28 @@ function MagazineApp() {
     setBrandManagementOpen(true)
   }
 
+  function openDepartmentManagement() {
+    setContentsOpen(false)
+    setDepartmentManagementOpen(true)
+  }
+
   async function handleDeleteBrand(brandName: string) {
     await deleteCatalogBrand(brandName)
     if (activeBrand === brandName) setActiveBrand(null)
     setStatusMessage(`Brand “${brandName}” and its products were deleted.`)
+  }
+
+  async function handleDeleteDepartment(department: string) {
+    const activeDepartment = activeEntry.department
+    const oldIndex = departments.indexOf(department)
+    await deleteCatalogDepartment(department)
+    const remaining = departments.filter((entry) => entry !== department)
+    if (activeDepartment === department) {
+      setActiveSpreadIndex(Math.min(oldIndex, remaining.length - 1))
+    } else if (oldIndex >= 0 && selectedSpreadIndex > oldIndex) {
+      setActiveSpreadIndex(selectedSpreadIndex - 1)
+    }
+    setStatusMessage(`Department “${department}” was deleted.`)
   }
 
   function selectOwnedItems() {
@@ -438,6 +474,7 @@ function MagazineApp() {
         onSelectWeeklyFeed={selectWeeklyFeed}
         onSelectOwnedItems={selectOwnedItems}
         onManageBrands={openBrandManagement}
+        onManageDepartments={openDepartmentManagement}
         onSelectBrand={selectBrand}
       />
       {brandManagementOpen && (
@@ -451,6 +488,29 @@ function MagazineApp() {
             if (activeBrand === currentName) setActiveBrand(nextName.trim())
           }}
           onDelete={handleDeleteBrand}
+        />
+      )}
+      {departmentManagementOpen && (
+        <DepartmentManagementModal
+          departments={departments}
+          items={items}
+          articles={articles}
+          onClose={() => setDepartmentManagementOpen(false)}
+          onCreate={createDepartment}
+          onRename={async (currentName, nextName) => {
+            const activeDepartment = activeEntry.department
+            const newName = nextName.trim()
+            await renameDepartment(currentName, newName)
+            const names = departments.map((department) => department === currentName ? newName : department)
+            const reordered = [
+              ...defaultDepartments.filter((department) => names.includes(department)),
+              ...names.filter((department) => !defaultDepartments.includes(department)).sort((a, b) => a.localeCompare(b))
+            ]
+            const activeName = activeDepartment === currentName ? newName : activeDepartment
+            const nextIndex = reordered.indexOf(activeName)
+            if (nextIndex >= 0 && selectedSpreadIndex < departments.length) setActiveSpreadIndex(nextIndex)
+          }}
+          onDelete={handleDeleteDepartment}
         />
       )}
       {settingsOpen && (
@@ -467,6 +527,9 @@ function MagazineApp() {
           key={editingArticle?.id ?? 'new-entry'}
           settings={settings}
           existingBrands={prioritizedBrands.map((brand) => brand.brandName)}
+          existingTags={existingTags}
+          availableDepartments={departments}
+          initialDepartment={activeEntry.department}
           initialUrl={editingArticle ? undefined : sharedLink.url}
           initialTitle={editingArticle ? undefined : sharedLink.title}
           initialText={editingArticle ? undefined : sharedLink.text}
@@ -489,6 +552,8 @@ function MagazineApp() {
         <QuickInspectModal
           item={selectedItem}
           existingBrands={prioritizedBrands.map((brand) => brand.brandName)}
+          existingTags={existingTags}
+          availableDepartments={departments}
           sameBrandItems={getSameBrandItems(items, selectedItem)}
           onClose={() => setSelectedItem(null)}
           onSave={saveItem}

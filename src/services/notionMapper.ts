@@ -1,5 +1,5 @@
 import {
-  departments,
+  defaultDepartments,
   NotionPropertyKey,
   ProductDepartment,
   type ItemInteractionStatus,
@@ -94,14 +94,18 @@ export function catalogItemToNotionProperties(
   }
 }
 
-export function notionPageToCatalogItem(page: NotionPage, localId: string): CatalogItem {
+export function notionPageToCatalogItem(
+  page: NotionPage,
+  localId: string,
+  availableDepartments: string[] = defaultDepartments
+): CatalogItem {
   const properties = page.properties
   const department = selectName(properties[NotionPropertyKey.Department])
   const status = selectName(properties[NotionPropertyKey.Status]).toLowerCase() || 'neutral'
   const name = richText(properties[NotionPropertyKey.Name])
 
   if (!name) throw new Error(`Notion page ${page.id} has no Name value.`)
-  if (!departments.includes(department as ProductDepartment)) {
+  if (!availableDepartments.includes(department)) {
     throw new Error(`Notion page "${name}" has an unsupported Department: "${department}".`)
   }
   if (!['neutral', 'liked', 'disliked', 'shortlisted'].includes(status)) {

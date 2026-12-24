@@ -4,14 +4,20 @@ import { summarizeArticle, summarizeProductPage } from '../services/aiService'
 import { convertToUSD, formatCurrency, parseCurrencyAmount } from '../services/exchangeRateService'
 import { fetchProductMetadata } from '../services/productMetadataService'
 import { findExistingBrand, suggestBrandFromDomain } from '../services/brandMatchingService'
+import { suggestDepartmentFromMetadata } from '../services/departmentSuggestionService'
+import { canonicalizeTags, suggestExistingTags } from '../services/tagSuggestionService'
+import { TagPicker } from './TagPicker'
 import { createUUID } from '../utils/createUUID'
-import { departments, ProductDepartment, type AppSettings, type CatalogItem, type EditorialArticle } from '../types/catalog'
+import { ProductDepartment, type AppSettings, type CatalogItem, type EditorialArticle } from '../types/catalog'
 
 type LinkKind = 'product' | 'article'
 
 interface AddLinkModalProps {
   settings: AppSettings
   existingBrands: string[]
+  existingTags: string[]
+  availableDepartments: string[]
+  initialDepartment?: string
   initialUrl?: string
   initialTitle?: string
   initialText?: string
@@ -31,7 +37,7 @@ function isHttpUrl(value: string): URL | null {
 }
 
 export function AddLinkModal({
-  settings, existingBrands, initialUrl = '', initialTitle = '', initialText = '', existingArticle,
+  settings, existingBrands, existingTags, availableDepartments, initialDepartment, initialUrl = '', initialTitle = '', initialText = '', existingArticle,
   onClose, onSaveItem, onSaveArticle
 }: AddLinkModalProps) {
   const isEditing = Boolean(existingArticle)
@@ -39,7 +45,8 @@ export function AddLinkModal({
   const [url, setUrl] = useState(existingArticle?.sourceURL ?? initialUrl)
   const [title, setTitle] = useState(existingArticle?.title ?? initialTitle)
   const [brand, setBrand] = useState('')
-  const [department, setDepartment] = useState(existingArticle?.department ?? ProductDepartment.Wardrobe)
+  const [department, setDepartment] = useState(existingArticle?.department ?? initialDepartment ?? availableDepartments[0] ?? ProductDepartment.Wardrobe)
+  const [departmentSuggestion, setDepartmentSuggestion] = useState('')
   const [imageURL, setImageURL] = useState('')
   const [price, setPrice] = useState('')
   const [listedPrice, setListedPrice] = useState('')
@@ -48,7 +55,8 @@ export function AddLinkModal({
   const [sourceCurrency, setSourceCurrency] = useState('')
   const [exchangeRate, setExchangeRate] = useState<number>()
   const [exchangeRateDate, setExchangeRateDate] = useState('')
-  const [tags, setTags] = useState('')
+  const [tags, setTags] = useState<string[]>([])
+  const [tagSuggestions, setTagSuggestions] = useState<string[]>([])
   const [description, setDescription] = useState('')
   const [notes, setNotes] = useState(initialText)
   const [author, setAuthor] = useState(existingArticle?.author ?? '')
@@ -61,6 +69,7 @@ export function AddLinkModal({
   const [priceError, setPriceError] = useState('')
   const metadataRequestId = useRef(0)
   const brandWasEdited = useRef(false)
+  const departmentWasEdited = useRef(false)
   const enteredProductFields = useRef({ price: listedPrice, imageURL })
 
   useEffect(() => {
@@ -119,6 +128,7 @@ export function AddLinkModal({
     const requestId = ++metadataRequestId.current
     setError('')
     setNotice('')
+    setTagSuggestions([])
     const parsedUrl = isHttpUrl(url.trim())
     if (!parsedUrl) {
       setError('Enter a valid http or https URL before autofilling.')
@@ -137,7 +147,13 @@ export function AddLinkModal({
         setBrand((current) => current || findExistingBrand(metadata.brand!, existingBrands) || metadata.brand!)
       }
       if (metadata.imageURL) setImageURL((current) => current || metadata.imageURL!)
-      if (metadata.tags?.length) setTags((current) => current || metadata.tags!.join(', '))
+      if (metadata.tags?.length) {
+        setTags((current) => current.length ? current : canonicalizeTags(metadata.tags!, existingTags))
+      }
+      setTagSuggestions(suggestExistingTags(metadata, existingTags))
+      const suggestedDepartment = suggestDepartmentFromMetadata(metadata, availableDepartments)
+      setDepartmentSuggestion(suggestedDepartment ?? '')
+      if (suggestedDepartment && !departmentWasEdited.current) setDepartment(suggestedDepartment)
 
       if (metadata.price !== undefined) {
         const currency = metadata.priceCurrency?.trim().toUpperCase() || 'USD'
@@ -158,6 +174,7 @@ export function AddLinkModal({
         metadata.imageURL && 'image',
         metadata.price !== undefined && 'listed price',
         metadata.tags?.length && 'tags',
+        suggestedDepartment && 'department',
         summary?.value && 'short description'
       ].filter(Boolean)
       const hasImage = Boolean(enteredProductFields.current.imageURL || metadata.imageURL)
@@ -181,7 +198,7 @@ export function AddLinkModal({
     } finally {
       if (requestId === metadataRequestId.current) setAutofilling(false)
     }
-  }, [existingBrands, initialTitle, settings, url])
+  }, [availableDepartments, existingBrands, existingTags, initialTitle, settings, url])
 
   useEffect(() => {
     if (kind !== 'product' || !isHttpUrl(url.trim())) return
@@ -243,7 +260,7 @@ export function AddLinkModal({
             exchangeRate: conversion.rate,
             exchangeRateDate: conversion.date
           } : {}),
-          tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+          tags,
           status: 'neutral',
           ownership: 'unowned',
           addedDate,
@@ -307,9 +324,14 @@ export function AddLinkModal({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="link-department" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Department</label>
-              <select id="link-department" value={department} onChange={(event) => setDepartment(event.target.value as ProductDepartment)} className="w-full border border-line bg-paper px-3 py-3 text-sm">
-                {departments.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+              <select id="link-department" value={department} onChange={(event) => {
+                departmentWasEdited.current = true
+                setDepartment(event.target.value as ProductDepartment)
+                setDepartmentSuggestion('')
+              }} className="w-full border border-line bg-paper px-3 py-3 text-sm">
+                {availableDepartments.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
               </select>
+              {departmentSuggestion && <p className="mt-1 text-[9px] leading-4 text-muted">Suggested from product metadata: {departmentSuggestion}</p>}
             </div>
             {kind === 'product' ? (
               <div>
@@ -372,8 +394,8 @@ export function AddLinkModal({
                 <p className="mt-1 text-right text-[9px] text-muted">{description.trim() ? description.trim().split(/\s+/).length : 0} / 50 words</p>
               </div>
               <div>
-                <label htmlFor="product-tags" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Tags, comma separated</label>
-                <input id="product-tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="linen, everyday, made well" className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+                <p className="mb-2 text-[9px] uppercase tracking-[0.13em] text-muted">Tags</p>
+                <TagPicker idPrefix="product-tags" tags={tags} existingTags={existingTags} suggestedTags={tagSuggestions} onChange={setTags} />
               </div>
               <div>
                 <label htmlFor="product-notes" className="mb-2 block text-[9px] uppercase tracking-[0.13em] text-muted">Notes & specs</label>

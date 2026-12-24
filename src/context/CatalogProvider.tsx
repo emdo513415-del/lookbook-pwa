@@ -3,7 +3,7 @@ import { CatalogContext, type CatalogContextValue } from './catalogContext'
 import { catalogDb, readAppSettings, writeAppSettings } from '../db/catalogDb'
 import { archiveNotionPage, syncNotion } from '../services/notionSyncService'
 import { createUUID } from '../utils/createUUID'
-import { defaultSettings, type AppSettings, type BrandMeta, type CatalogItem, type EditorialArticle } from '../types/catalog'
+import { defaultDepartments, defaultSettings, type AppSettings, type BrandMeta, type CatalogItem, type EditorialArticle, type ProductDepartment } from '../types/catalog'
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong while accessing the catalog.'
@@ -12,6 +12,7 @@ function errorMessage(error: unknown): string {
 export function CatalogProvider({ children }: PropsWithChildren) {
   const [items, setItems] = useState<CatalogItem[]>([])
   const [brands, setBrands] = useState<BrandMeta[]>([])
+  const [departments, setDepartments] = useState<ProductDepartment[]>([])
   const [articles, setArticles] = useState<EditorialArticle[]>([])
   const [settings, setSettings] = useState<AppSettings>(defaultSettings)
   const [loading, setLoading] = useState(true)
@@ -22,14 +23,30 @@ export function CatalogProvider({ children }: PropsWithChildren) {
 
   const refresh = useCallback(async () => {
     try {
-      const [nextItems, nextBrands, nextArticles, nextSettings] = await Promise.all([
+      const [nextItems, nextBrands, nextArticles, nextSettings, savedDepartments] = await Promise.all([
         catalogDb.catalogItems.toArray(),
         catalogDb.brandMeta.toArray(),
         catalogDb.articles.toArray(),
-        readAppSettings()
+        readAppSettings(),
+        catalogDb.departments.toArray()
       ])
+      const departmentNames = new Set(savedDepartments.map((department) => department.name))
+      if (!savedDepartments.length) {
+        defaultDepartments.forEach((department) => departmentNames.add(department))
+      }
+      nextItems.forEach((item) => departmentNames.add(item.department))
+      nextArticles.forEach((article) => departmentNames.add(article.department))
+      if (departmentNames.size !== savedDepartments.length) {
+        await catalogDb.departments.bulkPut([...departmentNames].map((name) => ({ name })))
+      }
       setItems(nextItems)
       setBrands(nextBrands)
+      setDepartments([
+        ...defaultDepartments.filter((department) => departmentNames.has(department)),
+        ...[...departmentNames]
+          .filter((department) => !defaultDepartments.includes(department))
+          .sort((a, b) => a.localeCompare(b))
+      ])
       setArticles(nextArticles)
       setSettings(nextSettings)
       setError(null)
@@ -107,6 +124,72 @@ export function CatalogProvider({ children }: PropsWithChildren) {
 
   const markBrandSeen = useCallback(async (brandName: string) => {
     await catalogDb.brandMeta.put({ brandName, lastSeenAt: new Date().toISOString() })
+    await refresh()
+  }, [refresh])
+
+  const createDepartment = useCallback(async (name: ProductDepartment) => {
+    const trimmedName = name.trim()
+    if (!trimmedName) throw new Error('Enter a department name.')
+    const existing = await catalogDb.departments.toArray()
+    if (existing.some((department) => department.name.toLocaleLowerCase() === trimmedName.toLocaleLowerCase())) {
+      throw new Error(`“${trimmedName}” is already in your departments.`)
+    }
+    await catalogDb.departments.add({ name: trimmedName })
+    await refresh()
+  }, [refresh])
+
+  const renameDepartment = useCallback(async (currentName: ProductDepartment, nextName: ProductDepartment) => {
+    const trimmedName = nextName.trim()
+    if (!trimmedName) throw new Error('Enter a department name.')
+    if (trimmedName === currentName) return
+    const existing = await catalogDb.departments.toArray()
+    if (existing.some((department) =>
+      department.name.toLocaleLowerCase() === trimmedName.toLocaleLowerCase() && department.name !== currentName
+    )) {
+      throw new Error(`“${trimmedName}” is already in your departments.`)
+    }
+
+    await catalogDb.transaction(
+      'rw',
+      catalogDb.departments,
+      catalogDb.catalogItems,
+      catalogDb.articles,
+      catalogDb.notionLinks,
+      catalogDb.relatedArticleCache,
+      async () => {
+        const [affectedItems, affectedArticles] = await Promise.all([
+          catalogDb.catalogItems.where('department').equals(currentName).toArray(),
+          catalogDb.articles.where('department').equals(currentName).toArray()
+        ])
+        const updatedAt = new Date().toISOString()
+        for (const item of affectedItems) {
+          await catalogDb.catalogItems.put({ ...item, department: trimmedName })
+          const link = await catalogDb.notionLinks.get(item.id)
+          if (link) await catalogDb.notionLinks.put({ ...link, localUpdatedAt: updatedAt })
+        }
+        await catalogDb.articles.bulkPut(affectedArticles.map((article) => ({ ...article, department: trimmedName })))
+        await catalogDb.departments.delete(currentName)
+        await catalogDb.departments.put({ name: trimmedName })
+        await catalogDb.relatedArticleCache.delete(currentName)
+      }
+    )
+    await refresh()
+  }, [refresh])
+
+  const deleteDepartment = useCallback(async (name: ProductDepartment) => {
+    const [itemCount, articleCount, departmentCount] = await Promise.all([
+      catalogDb.catalogItems.where('department').equals(name).count(),
+      catalogDb.articles.where('department').equals(name).count(),
+      catalogDb.departments.count()
+    ])
+    if (itemCount || articleCount) {
+      throw new Error(`Cannot delete “${name}”: it still contains ${itemCount} ${itemCount === 1 ? 'product' : 'products'} and ${articleCount} ${articleCount === 1 ? 'saved article' : 'saved articles'}. Move or delete that content first.`)
+    }
+    if (departmentCount <= 1) throw new Error('At least one department must remain.')
+    await catalogDb.transaction('rw', catalogDb.departments, catalogDb.relatedArticleCache, async () => {
+      await catalogDb.departments.delete(name)
+      await catalogDb.relatedArticleCache.delete(name)
+    })
     await refresh()
   }, [refresh])
 
@@ -257,6 +340,7 @@ export function CatalogProvider({ children }: PropsWithChildren) {
   const value = useMemo<CatalogContextValue>(() => ({
     items,
     brands,
+    departments,
     articles,
     settings,
     loading,
@@ -270,6 +354,9 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     deleteItem,
     saveArticle,
     markBrandSeen,
+    createDepartment,
+    renameDepartment,
+    deleteDepartment,
     createBrand,
     renameBrand,
     deleteBrand,
@@ -281,9 +368,9 @@ export function CatalogProvider({ children }: PropsWithChildren) {
     seedSampleData,
     removeSampleData
   }), [
-    items, brands, articles, settings, loading, error, activeSpreadIndex, gestureMode,
+    items, brands, departments, articles, settings, loading, error, activeSpreadIndex, gestureMode,
     refresh, saveSettings, saveItem, deleteItem, saveArticle, markBrandSeen, syncWithNotion,
-    createBrand, renameBrand, deleteBrand,
+    createBrand, renameBrand, deleteBrand, createDepartment, renameDepartment, deleteDepartment,
     resetRecommendationHistory, recordRecommendations, seedSampleData, removeSampleData
   ])
 

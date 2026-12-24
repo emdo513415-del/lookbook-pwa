@@ -17,13 +17,14 @@ interface TableOfContentsDrawerProps {
   onSelectWeeklyFeed: () => void
   onSelectOwnedItems: () => void
   onManageBrands: () => void
+  onManageDepartments: () => void
   onSelectSpread: (index: number) => void
   onSelectBrand: (brandName: string) => void
 }
 
 export function TableOfContentsDrawer({
   open, entries, brands, activeEntryId, weeklyFeedActive, ownedItemsActive, ownedItemCount,
-  onClose, onSelectWeeklyFeed, onSelectOwnedItems, onManageBrands, onSelectSpread, onSelectBrand
+  onClose, onSelectWeeklyFeed, onSelectOwnedItems, onManageBrands, onManageDepartments, onSelectSpread, onSelectBrand
 }: TableOfContentsDrawerProps) {
   if (!open) return null
 
@@ -59,7 +60,12 @@ export function TableOfContentsDrawer({
               <span className="mt-1 block text-[9px] uppercase tracking-[0.12em] text-muted">Your collection · {ownedItemCount}</span>
             </span>
           </button>
-          <p className="mb-3 text-[9px] font-semibold uppercase tracking-[0.17em] text-muted">Spreads & stories</p>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.17em] text-muted">Spreads & stories</p>
+            <button onClick={onManageDepartments} className="inline-flex items-center gap-1 text-[9px] uppercase tracking-[0.1em] text-muted hover:text-ink">
+              <Settings2 size={12} /> Departments
+            </button>
+          </div>
           <nav className="space-y-1">
             {entries.map((entry, index) => (
               <button

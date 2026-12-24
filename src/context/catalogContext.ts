@@ -1,9 +1,10 @@
 import { createContext } from 'react'
-import type { AppSettings, BrandMeta, CatalogItem, EditorialArticle } from '../types/catalog'
+import type { AppSettings, BrandMeta, CatalogItem, EditorialArticle, ProductDepartment } from '../types/catalog'
 
 export interface CatalogContextValue {
   items: CatalogItem[]
   brands: BrandMeta[]
+  departments: ProductDepartment[]
   articles: EditorialArticle[]
   settings: AppSettings
   loading: boolean
@@ -17,6 +18,9 @@ export interface CatalogContextValue {
   deleteItem: (itemId: string) => Promise<void>
   saveArticle: (article: EditorialArticle) => Promise<void>
   markBrandSeen: (brandName: string) => Promise<void>
+  createDepartment: (name: ProductDepartment) => Promise<void>
+  renameDepartment: (currentName: ProductDepartment, nextName: ProductDepartment) => Promise<void>
+  deleteDepartment: (name: ProductDepartment) => Promise<void>
   createBrand: (brandName: string) => Promise<void>
   renameBrand: (currentName: string, nextName: string) => Promise<void>
   deleteBrand: (brandName: string) => Promise<void>

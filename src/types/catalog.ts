@@ -1,12 +1,16 @@
-export enum ProductDepartment {
-  Wardrobe = 'Wardrobe',
-  HomeAndLiving = 'Home & Living',
-  Kitchen = 'Kitchen',
-  HobbyAndCrafts = 'Hobby & Crafts',
-  CosmeticsAndHygiene = 'Cosmetics & Hygiene',
-  EDC = 'EDC',
-  ArtAndMedia = 'Art & Media'
-}
+export const ProductDepartment = {
+  Wardrobe: 'Wardrobe',
+  HomeAndLiving: 'Home & Living',
+  Kitchen: 'Kitchen',
+  HobbyAndCrafts: 'Hobby & Crafts',
+  CosmeticsAndHygiene: 'Cosmetics & Hygiene',
+  EDC: 'EDC',
+  ArtAndMedia: 'Art & Media'
+} as const
+
+export type ProductDepartment = string
+export const defaultDepartments: ProductDepartment[] = Object.values(ProductDepartment)
+export const departments = defaultDepartments
 
 export type ItemInteractionStatus = 'neutral' | 'liked' | 'disliked' | 'shortlisted'
 export type ItemOwnership = 'owned' | 'unowned'
@@ -37,6 +41,10 @@ export interface CatalogItem {
 export interface BrandMeta {
   brandName: string
   lastSeenAt: string | null
+}
+
+export interface DepartmentRecord {
+  name: ProductDepartment
 }
 
 export interface EditorialArticle {
@@ -124,8 +132,6 @@ export enum NotionPropertyKey {
   NotesAndSpecs = 'Notes/Specs',
   URL = 'URL'
 }
-
-export const departments = Object.values(ProductDepartment)
 
 export const defaultSettings: AppSettings = {
   onboardingComplete: false,

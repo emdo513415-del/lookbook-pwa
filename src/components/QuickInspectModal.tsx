@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Bookmark, CircleSlash, ExternalLink, Heart, Sparkles, X } from 'lucide-react'
-import { departments, ProductDepartment, type CatalogItem, type ItemInteractionStatus, type ItemOwnership } from '../types/catalog'
+import { ProductDepartment, type CatalogItem, type ItemInteractionStatus, type ItemOwnership } from '../types/catalog'
 import { convertToUSD, formatCurrency, parseCurrencyAmount } from '../services/exchangeRateService'
+import { TagPicker } from './TagPicker'
 
 interface QuickInspectModalProps {
   item: CatalogItem
   existingBrands: string[]
+  existingTags: string[]
+  availableDepartments: string[]
   sameBrandItems: CatalogItem[]
   onClose: () => void
   onSave: (item: CatalogItem) => Promise<void>
@@ -30,7 +33,7 @@ function limitDescriptionInput(value: string): string {
   return `${words.slice(0, 50).join(' ')}${/\s$/.test(value) ? ' ' : ''}`
 }
 
-export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClose, onSave, onDelete, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
+export function QuickInspectModal({ item, existingBrands, existingTags, availableDepartments, sameBrandItems, onClose, onSave, onDelete, onInspect, onBrand, onAlternatives }: QuickInspectModalProps) {
   const [name, setName] = useState(item.name)
   const [brand, setBrand] = useState(item.brand)
   const [department, setDepartment] = useState<ProductDepartment>(item.department)
@@ -41,7 +44,7 @@ export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClos
   const [conversionRate, setConversionRate] = useState(item.exchangeRate)
   const [conversionDate, setConversionDate] = useState(item.exchangeRateDate ?? '')
   const [convertingPrice, setConvertingPrice] = useState(false)
-  const [tags, setTags] = useState(item.tags.join(', '))
+  const [tags, setTags] = useState(item.tags)
   const [description, setDescription] = useState(item.description ?? '')
   const [notes, setNotes] = useState(item.notesAndSpecs)
   const [url, setURL] = useState(item.url)
@@ -61,7 +64,7 @@ export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClos
     setListedCurrency(item.sourceCurrency ?? 'USD')
     setConversionRate(item.exchangeRate)
     setConversionDate(item.exchangeRateDate ?? '')
-    setTags(item.tags.join(', '))
+    setTags(item.tags)
     setDescription(item.description ?? '')
     setNotes(item.notesAndSpecs)
     setURL(item.url)
@@ -146,7 +149,7 @@ export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClos
           exchangeRate: conversion.rate,
           exchangeRateDate: conversion.date
         } : { sourcePrice: undefined, sourceCurrency: undefined, exchangeRate: undefined, exchangeRateDate: undefined }),
-        tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+        tags,
         description: description.trim().split(/\s+/).slice(0, 50).join(' '),
         notesAndSpecs: notes.trim(),
         url: parsedURL.toString(),
@@ -229,7 +232,7 @@ export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClos
               <div>
                 <label htmlFor="item-department" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Department</label>
                 <select id="item-department" value={department} onChange={(event) => setDepartment(event.target.value as ProductDepartment)} className="w-full border border-line bg-paper px-3 py-3 text-sm">
-                  {departments.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+                  {availableDepartments.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
                 </select>
               </div>
             </div>
@@ -255,8 +258,8 @@ export function QuickInspectModal({ item, existingBrands, sameBrandItems, onClos
               )}
             </div>
             <div>
-              <label htmlFor="item-tags" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Tags · comma separated</label>
-              <input id="item-tags" value={tags} onChange={(event) => setTags(event.target.value)} className="w-full border border-line bg-paper px-3 py-3 text-sm" />
+              <p className="mb-2 text-[9px] uppercase tracking-[0.14em] text-muted">Tags</p>
+              <TagPicker key={item.id} idPrefix="item-tags" tags={tags} existingTags={existingTags} onChange={setTags} />
             </div>
             <div>
               <label htmlFor="item-description" className="mb-2 block text-[9px] uppercase tracking-[0.14em] text-muted">Description · 50 words max</label>

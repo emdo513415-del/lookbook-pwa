@@ -1,7 +1,7 @@
 import { catalogDb } from '../db/catalogDb'
 import { createUUID } from '../utils/createUUID'
 import { catalogItemToNotionProperties, notionPageToCatalogItem, type NotionPage } from './notionMapper'
-import { departments, NotionPropertyKey, type AppSettings, type BrandMeta, type CatalogItem, type ItemInteractionStatus, type NotionLink } from '../types/catalog'
+import { defaultDepartments, NotionPropertyKey, type AppSettings, type BrandMeta, type CatalogItem, type ItemInteractionStatus, type NotionLink } from '../types/catalog'
 
 const notionVersion = '2022-06-28'
 const directApiRoot = 'https://api.notion.com/v1'
@@ -108,6 +108,41 @@ async function getStatusPropertyConfiguration(settings: AppSettings): Promise<{
   throw new Error(`Notion database property "${NotionPropertyKey.Status}" must be a select or status property; found ${propertyType ?? 'no property'}.`)
 }
 
+async function ensureDepartmentOptions(settings: AppSettings, departmentNames: string[]): Promise<void> {
+  const database = await notionRequest<{
+    properties?: Record<string, {
+      type?: string
+      select?: { options?: Array<{ name?: string; color?: string }> }
+    }>
+  }>(settings, `/databases/${encodeURIComponent(settings.notionDatabaseId)}`, 'GET')
+  const property = database.properties?.[NotionPropertyKey.Department]
+  if (property?.type !== 'select') {
+    throw new Error(`Notion database property "${NotionPropertyKey.Department}" must be a select property.`)
+  }
+  const options = property.select?.options ?? []
+  const existingNames = new Set(options.map((option) => option.name).filter((name): name is string => Boolean(name)))
+  const missingNames = departmentNames.filter((name) => !existingNames.has(name))
+  if (!missingNames.length) return
+
+  await notionRequest<unknown>(
+    settings,
+    `/databases/${encodeURIComponent(settings.notionDatabaseId)}`,
+    'PATCH',
+    {
+      properties: {
+        [NotionPropertyKey.Department]: {
+          select: {
+            options: [
+              ...options.map(({ name, color }) => ({ name, ...(color ? { color } : {}) })),
+              ...missingNames.map((name) => ({ name }))
+            ]
+          }
+        }
+      }
+    }
+  )
+}
+
 function normalizeNotionId(value: string, label: string): string {
   const match = value.trim().match(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/i)
   if (!match) throw new Error(`Enter a valid Notion ${label} or URL.`)
@@ -120,7 +155,7 @@ interface NotionDatabaseSummary {
   parent?: { type?: string; page_id?: string }
 }
 
-async function findOrCreateDatabase(settings: AppSettings): Promise<{ databaseId: string; created: boolean }> {
+async function findOrCreateDatabase(settings: AppSettings, departmentNames: string[]): Promise<{ databaseId: string; created: boolean }> {
   if (settings.notionDatabaseId.trim()) {
     return { databaseId: normalizeNotionId(settings.notionDatabaseId, 'database ID'), created: false }
   }
@@ -152,7 +187,7 @@ async function findOrCreateDatabase(settings: AppSettings): Promise<{ databaseId
   const properties = {
     [NotionPropertyKey.Name]: { title: {} },
     [NotionPropertyKey.Brand]: { rich_text: {} },
-    [NotionPropertyKey.Department]: { select: { options: departments.map((name) => ({ name })) } },
+    [NotionPropertyKey.Department]: { select: { options: departmentNames.map((name) => ({ name })) } },
     [NotionPropertyKey.ImageURL]: { url: {} },
     [NotionPropertyKey.Price]: { number: { format: 'dollar' } },
     [NotionPropertyKey.Tags]: { multi_select: { options: [] } },
@@ -186,8 +221,13 @@ export async function syncNotion(settings: AppSettings): Promise<{
   databaseCreated: boolean
 }> {
   if (!settings.notionApiKey.trim()) throw new Error('Enter a Notion integration key before syncing.')
-  const database = await findOrCreateDatabase(settings)
+  const savedDepartments = await catalogDb.departments.toArray()
+  const departmentNames = savedDepartments.length
+    ? savedDepartments.map((department) => department.name)
+    : defaultDepartments
+  const database = await findOrCreateDatabase(settings, departmentNames)
   const syncSettings = { ...settings, notionDatabaseId: database.databaseId }
+  await ensureDepartmentOptions(syncSettings, departmentNames)
   const statusProperty = await getStatusPropertyConfiguration(syncSettings)
 
   const remotePages = await fetchDatabasePages(syncSettings)
@@ -203,7 +243,7 @@ export async function syncNotion(settings: AppSettings): Promise<{
 
   for (const page of remotePages) {
     const link = await catalogDb.notionLinks.where('notionPageId').equals(page.id).first()
-    const remoteItem = notionPageToCatalogItem(page, link?.catalogItemId ?? createUUID())
+    const remoteItem = notionPageToCatalogItem(page, link?.catalogItemId ?? createUUID(), departmentNames)
     let existingLocalItem = link
       ? await catalogDb.catalogItems.get(link.catalogItemId)
       : remoteItem.url
